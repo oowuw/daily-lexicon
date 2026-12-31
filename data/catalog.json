@@ -1,0 +1,87 @@
+[
+  {
+    "id": "kaoyan",
+    "name": "考研英语",
+    "subtitle": "大纲全量 + 真题核心",
+    "level": "B2–C1",
+    "tag": "考研必备",
+    "cover": "assets/cover-kaoyan.jpg",
+    "accent": "#C85A32",
+    "count": 4950,
+    "file": "data/books/kaoyan.js",
+    "stats": {
+      "examples": 4889,
+      "phrases": 4031,
+      "memory": 3104,
+      "examQuestions": 0
+    }
+  },
+  {
+    "id": "cet4",
+    "name": "大学英语四级",
+    "subtitle": "CET-4 高频核心与完整词表",
+    "level": "B1–B2",
+    "tag": "四级考试",
+    "cover": "assets/cover-cet.jpg",
+    "accent": "#1F4E46",
+    "count": 4217,
+    "file": "data/books/cet4.js",
+    "stats": {
+      "examples": 4140,
+      "phrases": 3594,
+      "memory": 2507,
+      "examQuestions": 251
+    }
+  },
+  {
+    "id": "cet6",
+    "name": "大学英语六级",
+    "subtitle": "CET-6 进阶核心与全量词表",
+    "level": "B2",
+    "tag": "六级考试",
+    "cover": "assets/cover-cet.jpg",
+    "accent": "#2E5A4C",
+    "count": 3475,
+    "file": "data/books/cet6.js",
+    "stats": {
+      "examples": 3403,
+      "phrases": 2603,
+      "memory": 2503,
+      "examQuestions": 264
+    }
+  },
+  {
+    "id": "ielts",
+    "name": "雅思 IELTS",
+    "subtitle": "高分听说读写核心词库",
+    "level": "B2–C1",
+    "tag": "留学考试",
+    "cover": "assets/cover-ielts.jpg",
+    "accent": "#2E5A6B",
+    "count": 5275,
+    "file": "data/books/ielts.js",
+    "stats": {
+      "examples": 5079,
+      "phrases": 3561,
+      "memory": 3635,
+      "examQuestions": 0
+    }
+  },
+  {
+    "id": "bec",
+    "name": "商务与职场英语",
+    "subtitle": "BEC 商务高频与职场表达",
+    "level": "B2–C1",
+    "tag": "职场商务",
+    "cover": "assets/cover-business.jpg",
+    "accent": "#8C6239",
+    "count": 2825,
+    "file": "data/books/bec.js",
+    "stats": {
+      "examples": 2740,
+      "phrases": 2103,
+      "memory": 2013,
+      "examQuestions": 0
+    }
+  }
+]

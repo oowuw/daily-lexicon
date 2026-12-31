@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#1F4E46">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="每日词笺">
+  <meta name="description" content="Daily Lexicon 每日英语词笺：内置考研、四六级、雅思、商务英语全量词库，支持自定义导入、离线背词、磨耳朵连播与跨设备 PWA 安装。">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <script>
+    try {
+      const savedScheme = localStorage.getItem('color-scheme');
+      if (savedScheme === 'light' || savedScheme === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch (_) {}
+  </script>
+  <title>Daily Lexicon · 每日英语词笺</title>
+  <link rel="stylesheet" href="styles/main.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">跳至主要学习区域</a>
+
+  <!-- 顶部导航栏 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <img class="brand-icon" src="assets/icon-192.png" alt="" width="34" height="34">
+        <div class="brand-copy">
+          <span class="brand-name">Daily Lexicon</span>
+          <span class="brand-sub">每日词笺</span>
+        </div>
+        <button type="button" class="book-pill" id="btn-open-books" aria-label="切换或导入词库">
+          <span class="book-pill-dot" id="active-book-dot" aria-hidden="true"></span>
+          <span class="book-pill-name" id="active-book-name">考研英语</span>
+          <span class="book-pill-count" id="active-book-count">加载中</span>
+          <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="view-tabs" aria-label="学习视图切换">
+        <button type="button" class="view-tab is-active" data-view="study" aria-pressed="true">精学卡片</button>
+        <button type="button" class="view-tab" data-view="list" aria-pressed="false">今日词单</button>
+        <button type="button" class="view-tab" data-view="quiz" aria-pressed="false">巩固测验</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button type="button" class="search-trigger-btn" id="btn-open-lookup" title="全库词典秒查 (/)" aria-label="全库词典秒查">
+          <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="7.2" cy="7.2" r="4.5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10.8 10.8L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span class="search-trigger-text">查词</span>
+          <kbd class="kbd-inline">/</kbd>
+        </button>
+
+        <button type="button" class="streak-chip" id="btn-open-poster" title="查看学习统计与今日打卡纪念卡">
+          <span class="streak-flame" aria-hidden="true">✦</span>
+          <span id="streak-count">0 天</span>
+        </button>
+
+        <button type="button" class="icon-btn" id="btn-open-settings" title="每日词汇数量、离线语音与跨设备设置" aria-label="学习设置">
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 12.75a2.75 2.75 0 100-5.5 2.75 2.75 0 000 5.5z" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M16.2 12.2a1.3 1.3 0 00.26 1.43l.05.05a1.58 1.58 0 01-2.23 2.23l-.05-.05a1.3 1.3 0 00-1.43-.26 1.3 1.3 0 00-.79 1.19v.13a1.58 1.58 0 01-3.16 0v-.07a1.3 1.3 0 00-.85-1.19 1.3 1.3 0 00-1.43.26l-.05.05a1.58 1.58 0 11-2.23-2.23l.05-.05a1.3 1.3 0 00.26-1.43 1.3 1.3 0 00-1.19-.79H3.3a1.58 1.58 0 010-3.16h.07a1.3 1.3 0 001.19-.85 1.3 1.3 0 00-.26-1.43l-.05-.05a1.58 1.58 0 112.23-2.23l.05.05a1.3 1.3 0 001.43.26h.06a1.3 1.3 0 00.79-1.19V3.3a1.58 1.58 0 013.16 0v.07a1.3 1.3 0 00.79 1.19 1.3 1.3 0 001.43-.26l.05-.05a1.58 1.58 0 112.23 2.23l-.05.05a1.3 1.3 0 00-.26 1.43v.06a1.3 1.3 0 001.19.79h.13a1.58 1.58 0 010 3.16h-.07a1.3 1.3 0 00-1.19.79z" stroke="currentColor" stroke-width="1.35"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn hide-mobile" id="btn-open-shortcuts" title="快捷键说明 (?)" aria-label="快捷键说明">
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="15" height="11" rx="2" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M5.5 8.5h1.5M9.25 8.5h1.5M13 8.5h1.5M6.5 12h7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+
+        <button type="button" class="icon-btn theme-toggle" id="btn-theme-toggle" title="切换浅色 / 深色主题" aria-label="切换浅色或深色主题">
+          <span class="theme-icon theme-icon-light" aria-hidden="true">
+            <svg class="icon-sm" viewBox="0 0 20 20" fill="none">
+              <path d="M15.8 12.6A6.5 6.5 0 017.4 4.2a6.5 6.5 0 108.4 8.4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+            </svg>
+          </span>
+          <span class="theme-icon theme-icon-dark" aria-hidden="true">
+            <svg class="icon-sm" viewBox="0 0 20 20" fill="none">
+              <circle cx="10" cy="10" r="3.4" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="page-shell">
+    <!-- 顶部编辑风每日概览条 -->
+    <section class="daily-banner" aria-label="今日学习概览">
+      <div class="banner-content">
+        <div class="banner-meta">
+          <span class="date-badge" id="today-date-en">DEC 31</span>
+          <span class="date-cn" id="today-date-cn">2026年12月31日</span>
+          <span class="book-level-tag" id="banner-book-level">B2–C1</span>
+          <span class="runtime-badge" id="runtime-mode-badge" title="当前离线运行与缓存状态">离线可用</span>
+        </div>
+        <h1 class="banner-title">
+          <span id="banner-book-title">考研英语</span>
+          <span class="banner-subtitle" id="banner-book-subtitle">大纲全量 + 真题核心</span>
+        </h1>
+
+        <div class="banner-controls">
+          <div class="goal-strip" role="group" aria-label="每日词汇数量快捷选择">
+            <span class="control-label">每日目标</span>
+            <div class="goal-pills" id="goal-pills">
+              <button type="button" class="pill-btn" data-goal="5">5</button>
+              <button type="button" class="pill-btn" data-goal="10">10</button>
+              <button type="button" class="pill-btn is-active" data-goal="15">15</button>
+              <button type="button" class="pill-btn" data-goal="20">20</button>
+              <button type="button" class="pill-btn" data-goal="30">30</button>
+            </div>
+            <span class="goal-unit">词 / 天</span>
+          </div>
+
+          <div class="banner-quick-btns">
+            <button type="button" class="ghost-btn" id="btn-import-shortcut">词库 / 导入</button>
+            <button type="button" class="ghost-btn" id="btn-walkman-toggle" title="自动连播今日词单磨耳朵">♫ 磨耳朵</button>
+            <button type="button" class="ghost-btn" id="btn-next-batch" title="从当前词库重新抽取一批今日词汇">换一批</button>
+            <button type="button" class="ghost-btn" id="btn-export-md" title="导出今日全部词汇精读 Markdown 笔记">导出笔记</button>
+          </div>
+        </div>
+
+        <div class="progress-overview">
+          <div class="progress-text-row">
+            <span id="today-progress-label">今日已学 <strong>0 / 15</strong> 词</span>
+            <span class="progress-substats" id="today-substats">已掌握 0 · 待强化 0 · 生词本 0</span>
+          </div>
+          <progress id="today-progress-bar" class="brand-progress" value="0" max="15">0%</progress>
+        </div>
+
+        <!-- 每日离线金句 -->
+        <button type="button" class="daily-quote-bar" id="btn-speak-quote" title="点击朗读今日英文名言">
+          <span class="quote-mark" aria-hidden="true">“</span>
+          <span class="quote-texts">
+            <span class="quote-en" id="daily-quote-en"></span>
+            <span class="quote-cn" id="daily-quote-cn"></span>
+          </span>
+        </button>
+      </div>
+
+      <figure class="banner-artwork">
+        <img src="assets/hero-editorial.jpg" alt="清晨阳光洒在铺着英文词典、咖啡杯与钢笔笔记卡的木书桌上" width="640" height="360" loading="eager">
+      </figure>
+    </section>
+
+    <!-- 磨耳朵随身听浮动控制条（开启时呈现） -->
+    <section id="walkman-bar" class="walkman-bar" hidden aria-label="听词磨耳朵随身听">
+      <div class="walkman-left">
+        <span class="walkman-pulse" aria-hidden="true"></span>
+        <div>
+          <strong id="walkman-current-word">准备连播</strong>
+          <small id="walkman-status-text">自动依次朗读今日词单</small>
+        </div>
+      </div>
+      <div class="walkman-controls">
+        <label class="toggle-chip compact-chip">
+          <input type="checkbox" id="chk-walkman-example" checked>
+          <span>连读例句</span>
+        </label>
+        <label class="toggle-chip compact-chip">
+          <input type="checkbox" id="chk-walkman-loop" checked>
+          <span>循环</span>
+        </label>
+        <button type="button" class="primary-btn btn-sm-pad" id="btn-walkman-pause">暂停</button>
+        <button type="button" class="ghost-btn btn-sm" id="btn-walkman-stop">结束</button>
+      </div>
+    </section>
+
+    <!-- 加载提示 -->
+    <div id="loading-panel" class="loading-panel" hidden>
+      <div class="loading-spinner" aria-hidden="true"></div>
+      <p id="loading-text">正在加载词库数据...</p>
+    </div>
+
+    <!-- 视图 1：沉浸精学卡片 -->
+    <section id="view-study" class="study-workspace" aria-label="词汇精学卡片">
+      <div class="study-main">
+        <!-- 卡片顶部操作栏 -->
+        <div class="card-toolbar">
+          <div class="toolbar-left">
+            <span class="word-index-badge" id="card-index-label">01 / 15</span>
+            <div class="segmented-mini" role="group" aria-label="发音口音">
+              <button type="button" class="seg-mini-btn is-active" data-accent="us">美 US</button>
+              <button type="button" class="seg-mini-btn" data-accent="uk">英 UK</button>
+            </div>
+            <div class="segmented-mini" role="group" aria-label="朗读倍速">
+              <button type="button" class="seg-mini-btn" data-rate="0.75">0.75x</button>
+              <button type="button" class="seg-mini-btn is-active" data-rate="1">1.0x</button>
+            </div>
+          </div>
+
+          <div class="toolbar-right">
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-mask-meaning">
+              <span>遮罩自测</span>
+            </label>
+            <label class="toggle-chip">
+              <input type="checkbox" id="chk-typing-practice">
+              <span>拼写练手</span>
+            </label>
+            <button type="button" class="ghost-btn btn-sm" id="btn-enrich-word" title="联网时可补充音标、英英释义或例句">联网补全</button>
+            <button type="button" class="star-btn" id="btn-star-word" aria-pressed="false" title="收藏到生词本 (S)">
+              <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M10 2.7l2.25 4.56 5.03.73-3.64 3.55.86 5.01L10 14.18l-4.5 2.37.86-5.01L2.72 7.99l5.03-.73L10 2.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              </svg>
+              <span>生词本</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 主学习卡片（支持容器查询自适应 + 手机左右滑动切词） -->
+        <article class="word-card-shell" id="word-card" aria-live="polite">
+          <div class="word-card-inner" id="word-card-body"></div>
+        </article>
+
+        <!-- 底部掌握度反馈与切词控制条 -->
+        <div class="decision-bar" aria-label="学习反馈与导航">
+          <button type="button" class="nav-arrow-btn" id="btn-prev-word" aria-label="上一个单词">
+            <svg class="icon-sm" viewBox="0 0 20 20" fill="none"><path d="M12.5 5l-5 5 5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="nav-text">上一词</span>
+          </button>
+
+          <div class="mastery-actions">
+            <button type="button" class="mastery-btn is-hard" data-status="hard">
+              <kbd>1</kbd>
+              <span>不认识</span>
+              <small>入复习池</small>
+            </button>
+            <button type="button" class="mastery-btn is-fuzzy" data-status="fuzzy">
+              <kbd>2</kbd>
+              <span>有点模糊</span>
+              <small>明日再见</small>
+            </button>
+            <button type="button" class="mastery-btn is-mastered" data-status="mastered">
+              <kbd>3</kbd>
+              <span>已掌握</span>
+              <small>下一词</small>
+            </button>
+          </div>
+
+          <button type="button" class="nav-arrow-btn" id="btn-next-word" aria-label="下一个单词">
+            <span class="nav-text">下一词</span>
+            <svg class="icon-sm" viewBox="0 0 20 20" fill="none"><path d="M7.5 5l5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 侧边栏：今日词条目录 + 艾宾浩斯熟练度 + 14 天热力格 -->
+      <aside class="study-sidebar" aria-label="今日目录与学习记录">
+        <div class="side-panel">
+          <div class="side-panel-head">
+            <h2>今日词汇目录</h2>
+            <button type="button" class="text-link-btn" id="btn-add-more-words">+ 追加 5 词</button>
+          </div>
+          <ol class="daily-rail" id="daily-rail"></ol>
+        </div>
+
+        <div class="side-panel">
+          <div class="side-panel-head">
+            <h2>记忆熟练度分布</h2>
+            <span class="side-meta" id="book-total-progress">0 / 0</span>
+          </div>
+          <div class="mastery-bar-track" id="mastery-bar-track" aria-label="词库熟练度比例">
+            <span class="mb-seg mb-mastered" id="mb-mastered" style="width:0%"></span>
+            <span class="mb-seg mb-learning" id="mb-learning" style="width:0%"></span>
+          </div>
+          <div class="mastery-legend" id="mastery-legend">
+            <span><i class="dot-ok"></i>已掌握 0</span>
+            <span><i class="dot-warn"></i>巩固中 0</span>
+            <span><i class="dot-new"></i>未学 0</span>
+          </div>
+        </div>
+
+        <div class="side-panel">
+          <div class="side-panel-head">
+            <h2>近 14 天打卡足迹</h2>
+            <button type="button" class="text-link-btn" id="btn-side-poster">打卡海报</button>
+          </div>
+          <div class="heatmap-grid" id="heatmap-grid" aria-label="近14天打卡热力图"></div>
+          <div class="side-cta-row">
+            <button type="button" class="primary-btn full-width" id="btn-go-quiz-from-side">进入今日巩固测验</button>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- 视图 2：今日词单总览 -->
+    <section id="view-list" class="list-workspace" hidden aria-label="今日词单总览">
+      <div class="list-controls">
+        <div class="search-box">
+          <svg class="icon-sm search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <circle cx="9" cy="9" r="5.5" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M13.5 13.5L17 17" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <input type="search" id="list-search-input" placeholder="在今日词单中搜索单词或中文释义...">
+        </div>
+        <div class="list-filters" role="group" aria-label="按掌握状态筛选">
+          <button type="button" class="filter-chip is-active" data-filter="all">全部</button>
+          <button type="button" class="filter-chip" data-filter="new">未标记</button>
+          <button type="button" class="filter-chip" data-filter="review">模糊 / 不认识</button>
+          <button type="button" class="filter-chip" data-filter="mastered">已掌握</button>
+          <button type="button" class="filter-chip" data-filter="starred">已收藏</button>
+        </div>
+        <label class="toggle-chip">
+          <input type="checkbox" id="chk-list-mask">
+          <span>全局遮罩中文</span>
+        </label>
+      </div>
+      <div class="word-list-grid" id="word-list-grid"></div>
+    </section>
+
+    <!-- 视图 3：今日巩固测验 -->
+    <section id="view-quiz" class="quiz-workspace" hidden aria-label="今日巩固测验">
+      <div class="quiz-header-bar">
+        <div class="quiz-mode-group" role="group" aria-label="测验题型选择">
+          <button type="button" class="filter-chip is-active" data-quiz-mode="mixed">混合实战</button>
+          <button type="button" class="filter-chip" data-quiz-mode="cloze">真题 / 语境填空</button>
+          <button type="button" class="filter-chip" data-quiz-mode="meaning">看英选义</button>
+          <button type="button" class="filter-chip" data-quiz-mode="dictation">听音拼写</button>
+        </div>
+        <button type="button" class="ghost-btn btn-sm" id="btn-restart-quiz">重新出题</button>
+      </div>
+      <div class="quiz-stage" id="quiz-stage"></div>
+    </section>
+  </main>
+
+  <!-- 移动端底部类 App 导航栏 -->
+  <nav class="mobile-bottom-nav" aria-label="移动端快捷导航">
+    <button type="button" class="mob-nav-btn is-active" data-mob-view="study">
+      <span aria-hidden="true">◫</span><span>精学</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-view="list">
+      <span aria-hidden="true">☰</span><span>词单</span>
+    </button>
+    <button type="button" class="mob-nav-btn" data-mob-view="quiz">
+      <span aria-hidden="true">✓</span><span>测验</span>
+    </button>
+    <button type="button" class="mob-nav-btn" id="btn-mob-lookup">
+      <span aria-hidden="true">⌕</span><span>查词</span>
+    </button>
+    <button type="button" class="mob-nav-btn" id="btn-mob-books">
+      <span aria-hidden="true">▤</span><span>词库</span>
+    </button>
+  </nav>
+
+  <!-- 弹窗 1：词库选择与自定义导入中心 -->
+  <dialog id="dialog-books" class="app-dialog dialog-wide" closedby="any" aria-labelledby="dialog-books-title">
+    <div class="dialog-head">
+      <div>
+        <h1 id="dialog-books-title" class="dialog-title">词库中心与外部导入</h1>
+        <p class="dialog-desc">内置考研、四六级、雅思、商务全量离线词库（20,742 词），也可导入你自己的词表存入本地 IndexedDB。</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" value="close" aria-label="关闭弹窗">✕</button>
+      </form>
+    </div>
+
+    <div class="dialog-tabs" role="tablist">
+      <button type="button" class="dialog-tab is-active" data-dialog-tab="catalog" role="tab" aria-selected="true">全部词库</button>
+      <button type="button" class="dialog-tab" data-dialog-tab="import" role="tab" aria-selected="false">导入外部词库（JSON / CSV / TXT）</button>
+    </div>
+
+    <div class="dialog-body">
+      <div id="tab-catalog" class="tab-panel">
+        <div class="book-grid" id="book-catalog-grid"></div>
+      </div>
+
+      <div id="tab-import" class="tab-panel" hidden>
+        <div class="import-layout">
+          <div class="import-dropzone" id="import-dropzone">
+            <input type="file" id="import-file-input" accept=".json,.jsonl,.csv,.tsv,.txt" hidden>
+            <div class="dropzone-icon" aria-hidden="true">⇪</div>
+            <h2>拖拽词库文件到这里，或点击选择文件</h2>
+            <p>支持 <code>.json</code> / <code>.jsonl</code>（兼容考研/四六级开源词库 <code>kajweb/dict</code>、<code>KyleBing</code>、Qwerty Learner）、<code>.csv</code> / <code>.tsv</code>、<code>.txt</code>（兼容欧路 / 扇贝 / 墨墨导出词单）</p>
+            <div class="dropzone-actions">
+              <button type="button" class="primary-btn" id="btn-pick-file" autofocus>选择本地文件</button>
+              <button type="button" class="ghost-btn" id="btn-fill-sample">填入示例词表体验</button>
+            </div>
+          </div>
+
+          <div class="import-paste-area">
+            <label for="import-textarea" class="field-label">或直接粘贴单词列表 / JSON / CSV 文本</label>
+            <textarea id="import-textarea" rows="5" placeholder="例如：&#10;resilient&#9;adj. 有弹性的；能迅速恢复的&#10;pragmatic&#9;adj. 务实的，实用主义的&#10;ubiquitous&#9;adj. 无处不在的"></textarea>
+            <div class="import-form-row">
+              <div class="field-grow">
+                <label for="import-book-name" class="field-label">词库名称</label>
+                <input type="text" id="import-book-name" placeholder="例如：我的考研真题高频词">
+              </div>
+              <div class="field-sm">
+                <label for="import-book-level" class="field-label">难度标签</label>
+                <input type="text" id="import-book-level" value="自定义">
+              </div>
+            </div>
+            <div id="import-preview-box" class="import-preview" hidden></div>
+            <div class="import-submit-row">
+              <span class="import-status-hint" id="import-status-hint">支持单次导入上万词，完全离线保存在浏览器本地。</span>
+              <button type="button" class="primary-btn" id="btn-confirm-import" disabled>确认导入并开始学习</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 弹窗 2：全库词典秒查（参考欧路/不背单词） -->
+  <dialog id="dialog-lookup" class="app-dialog dialog-wide" closedby="any" aria-labelledby="dialog-lookup-title">
+    <div class="dialog-head">
+      <div>
+        <h1 id="dialog-lookup-title" class="dialog-title">离线词典秒查</h1>
+        <p class="dialog-desc" id="lookup-scope-desc">在已加载词库中实时检索英文单词或中文释义，支持发音与一键加入生词本。</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" value="close" aria-label="关闭弹窗">✕</button>
+      </form>
+    </div>
+    <div class="dialog-body lookup-body">
+      <div class="lookup-search-row">
+        <input type="search" id="lookup-input" class="lookup-input" placeholder="输入英文单词前缀或中文关键字（如 cancel、弹性、pragmatic）..." autofocus>
+      </div>
+      <div class="lookup-split">
+        <div class="lookup-results" id="lookup-results"></div>
+        <div class="lookup-detail" id="lookup-detail">
+          <div class="empty-state">输入单词或点击左侧结果，查看完整 7 维配套详情。</div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 弹窗 3：学习数据仪表盘 & 打卡海报 -->
+  <dialog id="dialog-poster" class="app-dialog dialog-wide" closedby="any" aria-labelledby="dialog-poster-title">
+    <div class="dialog-head">
+      <div>
+        <h1 id="dialog-poster-title" class="dialog-title">学习数据与今日打卡纪念卡</h1>
+        <p class="dialog-desc">统计你的学习积累，并可在本地离线生成高清暖纸风打卡海报保存分享。</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" value="close" aria-label="关闭弹窗">✕</button>
+      </form>
+    </div>
+    <div class="dialog-body stats-poster-layout">
+      <div class="stats-panel-col">
+        <div class="stat-kpi-grid" id="stat-kpi-grid"></div>
+        <div class="sub-card">
+          <h2 class="section-kicker">多设备与离线提示</h2>
+          <p class="hint-paragraph">本应用完全支持离线学习与手机「添加到主屏幕」安装为独立 App。如需将进度同步到另一台设备，请点击下方按钮导出进度 JSON 文件，在目标设备的「学习设置 → 恢复学习记录」中导入即可。</p>
+          <div class="backup-actions">
+            <button type="button" class="primary-btn" id="btn-download-poster">下载高清打卡海报 (PNG)</button>
+            <button type="button" class="ghost-btn" id="btn-poster-export-backup">导出学习进度 JSON</button>
+          </div>
+        </div>
+      </div>
+      <div class="poster-preview-col">
+        <img id="poster-preview-img" class="poster-preview-img" alt="今日打卡纪念海报预览">
+      </div>
+    </div>
+  </dialog>
+
+  <!-- 弹窗 4：每日词汇数量、离线与跨设备设置 -->
+  <dialog id="dialog-settings" class="app-dialog" closedby="any" aria-labelledby="dialog-settings-title">
+    <div class="dialog-head">
+      <div>
+        <h1 id="dialog-settings-title" class="dialog-title">学习计划、离线与偏好设置</h1>
+        <p class="dialog-desc">自定义每日词汇量、抽词策略、离线发音、PWA 缓存与多设备进度迁移。</p>
+      </div>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" value="close" aria-label="关闭弹窗">✕</button>
+      </form>
+    </div>
+
+    <div class="dialog-body settings-stack">
+      <div class="setting-block">
+        <div class="setting-row-head">
+          <label for="setting-goal-range" class="field-label">每日学习词汇数量</label>
+          <strong class="setting-value-pill" id="setting-goal-display">15 词 / 天</strong>
+        </div>
+        <input type="range" id="setting-goal-range" min="5" max="50" step="1" value="15" autofocus>
+        <div class="range-ticks">
+          <span>5 轻松</span><span>15 推荐</span><span>30 强化</span><span>50 冲刺</span>
+        </div>
+      </div>
+
+      <div class="setting-block">
+        <span class="field-label">抽词顺序模式</span>
+        <div class="radio-card-row">
+          <label class="radio-card">
+            <input type="radio" name="orderMode" value="core" checked>
+            <span><strong>高频顺序推进</strong><small>按词库原序稳步推进，优先穿插待复习生词</small></span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="orderMode" value="shuffle">
+            <span><strong>每日稳定乱序</strong><small>每天按日期随机抽取，刷新页面保持不变</small></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="setting-block">
+        <span class="field-label">界面外观主题</span>
+        <div class="radio-card-row three-col">
+          <label class="radio-card compact">
+            <input type="radio" name="colorScheme" value="system">
+            <span><strong id="scheme-system-label">跟随系统</strong></span>
+          </label>
+          <label class="radio-card compact">
+            <input type="radio" name="colorScheme" value="light">
+            <span><strong>暖纸浅色</strong></span>
+          </label>
+          <label class="radio-card compact">
+            <input type="radio" name="colorScheme" value="dark">
+            <span><strong>静谧深色</strong></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="setting-block">
+        <span class="field-label">离线语音与显示偏好</span>
+        <div class="checkbox-stack">
+          <label class="check-row">
+            <input type="checkbox" id="setting-offline-speech">
+            <span>纯离线语音优先（直接使用系统内置英文发音，零外网请求）</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="setting-auto-speak">
+            <span>切换新单词时自动朗读发音</span>
+          </label>
+          <label class="check-row">
+            <input type="checkbox" id="setting-hide-ex-cn">
+            <span>例句默认隐藏中文翻译（点击例句展开）</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="setting-block" id="pwa-offline-block">
+        <span class="field-label">PWA 离线缓存（供手机/平板断网使用）</span>
+        <div class="backup-actions">
+          <button type="button" class="ghost-btn" id="btn-cache-all-offline">一键离线缓存全部 5 大词库</button>
+          <button type="button" class="ghost-btn" id="btn-pwa-install" hidden>安装到设备主屏幕</button>
+        </div>
+        <small class="hint-small" id="pwa-cache-status">通过 HTTPS 网址打开后可离线缓存全部 20,742 词，飞行模式照常畅学。</small>
+      </div>
+
+      <div class="setting-block">
+        <span class="field-label">跨设备进度备份与恢复</span>
+        <div class="backup-actions">
+          <button type="button" class="ghost-btn" id="btn-export-backup">导出学习记录 JSON</button>
+          <button type="button" class="ghost-btn" id="btn-import-backup">恢复学习记录</button>
+          <input type="file" id="backup-file-input" accept=".json" hidden>
+        </div>
+      </div>
+    </div>
+
+    <div class="dialog-foot">
+      <form method="dialog">
+        <button type="submit" class="primary-btn" value="done">完成</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- 弹窗 5：快捷键速查 -->
+  <dialog id="dialog-shortcuts" class="app-dialog dialog-compact" closedby="any" aria-labelledby="dialog-shortcuts-title">
+    <div class="dialog-head">
+      <h1 id="dialog-shortcuts-title" class="dialog-title">键盘快捷键</h1>
+      <form method="dialog">
+        <button type="submit" class="icon-btn" value="close" aria-label="关闭弹窗">✕</button>
+      </form>
+    </div>
+    <div class="dialog-body">
+      <dl class="shortcut-list">
+        <div><dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>切换上一个 / 下一个单词（手机可左右滑动）</dd></div>
+        <div><dt><kbd>R</kbd></dt><dd>朗读当前单词发音</dd></div>
+        <div><dt><kbd>Space</kbd></dt><dd>在遮罩自测模式下揭晓 / 隐藏释义</dd></div>
+        <div><dt><kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd></dt><dd>标记 不认识 / 模糊 / 已掌握</dd></div>
+        <div><dt><kbd>S</kbd></dt><dd>收藏或移出生词本</dd></div>
+        <div><dt><kbd>/</kbd></dt><dd>打开全库离线词典秒查</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>打开快捷键说明</dd></div>
+      </dl>
+    </div>
+  </dialog>
+
+  <!-- 轻量 Toast 提示 -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- 双协议零 CORS 加载：直接双击 file:// 与 HTTP(S)/PWA 均可完美运行 -->
+  <script src="data/catalog.js"></script>
+  <script defer src="js/app.bundle.js"></script>
+</body>
+</html>
