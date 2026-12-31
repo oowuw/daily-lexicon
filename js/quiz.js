@@ -1,9 +1,9 @@
 /**
- * 每日巩固测验引擎：
- * 支持 4 种模式：
- *  - mixed: 混合实战（优先使用真题原题/语境填空、看英选义、听音拼写）
- *  - cloze: 真题与语境填空
- *  - meaning: 看英选义
+ * 多模态记忆检验与测验出题引擎：
+ * 支持单题按需出题（融入每日艾宾浩斯复习流）与整套专项测验：
+ *  - meaning:   看词选义
+ *  - listening: 听音选义（先播音隐藏拼写，答后揭晓）
+ *  - cloze:     真题原题 / 语境填空
  *  - dictation: 听音拼写
  */
 
@@ -17,7 +17,10 @@ function shuffle(arr) {
 }
 
 function primaryMeaning(entry) {
-  const list = (entry.tr || []).slice(0, 2).map((t) => `${t.p ? `${t.p} ` : ''}${t.cn || t.en || ''}`.trim()).filter(Boolean);
+  const list = (entry.tr || [])
+    .slice(0, 2)
+    .map((t) => `${t.p ? `${t.p} ` : ''}${t.cn || t.en || ''}`.trim())
+    .filter(Boolean);
   return list.join('；') || '暂无释义';
 }
 
@@ -27,12 +30,12 @@ function escapeRegExp(str) {
 
 function pickDistractors(target, pool, count = 3) {
   const key = target.w.toLowerCase();
-  const candidates = pool.filter((x) => x.w.toLowerCase() !== key && primaryMeaning(x) !== primaryMeaning(target));
+  const targetMean = primaryMeaning(target);
+  const candidates = pool.filter((x) => x.w.toLowerCase() !== key && primaryMeaning(x) !== targetMean);
   return shuffle(candidates).slice(0, count);
 }
 
-function buildClozeQuestion(entry, pool) {
-  // 1) 优先使用该词库自带的原版真题选择题
+export function buildClozeQuestion(entry, pool) {
   if (entry.q && entry.q.s && Array.isArray(entry.q.c) && entry.q.c.length === 4) {
     return {
       type: 'exam',
@@ -45,7 +48,6 @@ function buildClozeQuestion(entry, pool) {
     };
   }
 
-  // 2) 从例句中挖空目标词（允许常见词形后缀变化）
   const exList = entry.ex || [];
   const wordEsc = escapeRegExp(entry.w.trim());
   const stem = entry.w.length > 4 ? escapeRegExp(entry.w.slice(0, -1)) : wordEsc;
@@ -71,12 +73,10 @@ function buildClozeQuestion(entry, pool) {
       };
     }
   }
-
-  // 兜底为看英选义
   return buildMeaningQuestion(entry, pool);
 }
 
-function buildMeaningQuestion(entry, pool) {
+export function buildMeaningQuestion(entry, pool) {
   const distractors = pickDistractors(entry, pool, 3);
   const choices = shuffle([
     { text: primaryMeaning(entry), isCorrect: true },
@@ -84,7 +84,7 @@ function buildMeaningQuestion(entry, pool) {
   ]);
   return {
     type: 'meaning',
-    badge: '看英选义',
+    badge: '看词选义',
     entry,
     prompt: entry.w,
     phonetic: entry.us || entry.uk || '',
@@ -93,7 +93,24 @@ function buildMeaningQuestion(entry, pool) {
   };
 }
 
-function buildDictationQuestion(entry) {
+export function buildListeningQuestion(entry, pool) {
+  const distractors = pickDistractors(entry, pool, 3);
+  const choices = shuffle([
+    { text: primaryMeaning(entry), isCorrect: true },
+    ...distractors.map((d) => ({ text: primaryMeaning(d), isCorrect: false })),
+  ]);
+  return {
+    type: 'listening',
+    badge: '听音选义',
+    entry,
+    prompt: '点击播放发音，选出听到的词义',
+    phonetic: entry.us || entry.uk || '',
+    choices,
+    explain: `${entry.w} ${entry.us ? `/${entry.us}/` : ''} — ${primaryMeaning(entry)}`,
+  };
+}
+
+export function buildDictationQuestion(entry) {
   const w = entry.w.trim();
   const maskedHint = w
     .split(/\s+/)
@@ -110,19 +127,30 @@ function buildDictationQuestion(entry) {
   };
 }
 
+/** 为单个到期/回炉词生成指定模态的互动题 */
+export function buildSingleReviewQuestion(entry, pool, mode = 'meaning') {
+  const safePool = pool && pool.length >= 6 ? pool : [entry];
+  if (mode === 'listening') return buildListeningQuestion(entry, safePool);
+  if (mode === 'cloze') return buildClozeQuestion(entry, safePool);
+  if (mode === 'dictation') return buildDictationQuestion(entry);
+  return buildMeaningQuestion(entry, safePool);
+}
+
+/** 生成整轮专项巩固测验 */
 export function generateQuizQuestions(dailyWords, fullBookWords, mode = 'mixed') {
   const pool = fullBookWords && fullBookWords.length >= 10 ? fullBookWords : dailyWords;
   const targets = shuffle(dailyWords);
   return targets.map((entry, idx) => {
+    if (mode === 'listening') return buildListeningQuestion(entry, pool);
     if (mode === 'cloze') return buildClozeQuestion(entry, pool);
     if (mode === 'meaning') return buildMeaningQuestion(entry, pool);
     if (mode === 'dictation') return buildDictationQuestion(entry);
 
-    // mixed 混合实战：真题优先，否则轮换语境填空 / 看英选义 / 听音拼写
     if (entry.q) return buildClozeQuestion(entry, pool);
-    const slot = idx % 3;
-    if (slot === 0) return buildClozeQuestion(entry, pool);
-    if (slot === 1) return buildMeaningQuestion(entry, pool);
+    const slot = idx % 4;
+    if (slot === 0) return buildMeaningQuestion(entry, pool);
+    if (slot === 1) return buildListeningQuestion(entry, pool);
+    if (slot === 2) return buildClozeQuestion(entry, pool);
     return buildDictationQuestion(entry);
   });
 }

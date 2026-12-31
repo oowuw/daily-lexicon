@@ -1,11 +1,14 @@
 /**
- * IndexedDB 持久化存储层：用于存放用户导入的大规模自定义词库（可轻松容纳上万词）
- * 以及在线词典补全的词汇缓存。
+ * IndexedDB 持久化存储层：
+ * - custom_books：用户导入的大规模自定义词库
+ * - enriched_words：在线词典补全缓存
+ * - state_snapshots：学习档案镜像双写防丢层（当 localStorage 异常时自动恢复）
  */
 const DB_NAME = 'DailyLexiconDB';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_BOOKS = 'custom_books';
 const STORE_ENRICHED = 'enriched_words';
+const STORE_SNAPSHOTS = 'state_snapshots';
 
 let dbPromise = null;
 
@@ -20,6 +23,9 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains(STORE_ENRICHED)) {
         db.createObjectStore(STORE_ENRICHED, { keyPath: 'word' });
+      }
+      if (!db.objectStoreNames.contains(STORE_SNAPSHOTS)) {
+        db.createObjectStore(STORE_SNAPSHOTS, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -94,4 +100,32 @@ export async function saveEnrichedWord(word, patch) {
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function saveStateSnapshot(state) {
+  try {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readwrite');
+      tx.objectStore(STORE_SNAPSHOTS).put({ id: 'primary', savedAt: Date.now(), data: state });
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch (_) {
+    return false;
+  }
+}
+
+export async function loadStateSnapshot() {
+  try {
+    const db = await openDB();
+    return new Promise((resolve) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, 'readonly');
+      const req = tx.objectStore(STORE_SNAPSHOTS).get('primary');
+      req.onsuccess = () => resolve(req.result?.data || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch (_) {
+    return null;
+  }
 }
