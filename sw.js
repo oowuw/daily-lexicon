@@ -1,7 +1,7 @@
 /**
  * Daily Lexicon Service Worker · 全离线缓存与 PWA 支持
  */
-const CACHE_NAME = 'daily-lexicon-v2';
+const CACHE_NAME = 'daily-lexicon-v4';
 const CORE_ASSETS = [
   './',
   './index.html',

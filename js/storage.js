@@ -26,6 +26,7 @@ const DEFAULT_STATE = {
   orderMode: 'core', // 'core' 顺序高频推进 | 'shuffle' 每日稳定乱序
   accent: 'us', // 'us' | 'uk'
   rate: 1.0, // 0.75 | 1.0
+  fontScale: 'md', // 'md' | 'lg' | 'xl'
   autoSpeak: false,
   offlineSpeechOnly: window.location.protocol === 'file:',
   maskMeaning: false,

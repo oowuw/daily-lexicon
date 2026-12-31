@@ -797,6 +797,7 @@ const DEFAULT_STATE = {
   orderMode: 'core', // 'core' 顺序高频推进 | 'shuffle' 每日稳定乱序
   accent: 'us', // 'us' | 'uk'
   rate: 1.0, // 0.75 | 1.0
+  fontScale: 'md', // 'md' | 'lg' | 'xl'
   autoSpeak: false,
   offlineSpeechOnly: window.location.protocol === 'file:',
   maskMeaning: false,
@@ -1516,7 +1517,7 @@ function renderCheckinPoster({
 
   /* ===== app.js ===== */
 /**
- * Daily Lexicon · 主应用控制器（离线双击 + 局域网 + PWA 全兼容版）
+ * Daily Lexicon · 主应用控制器（一屏闭环精学 + 离线双击 + PWA 全兼容版）
  */
 
 
@@ -1532,12 +1533,15 @@ const app = {
   builtinCatalog: [],
   customBooksMeta: [],
   bookWordsCache: new Map(),
-  bookScriptsLoaded: new Set(),
   currentBookWords: [],
   dailyWords: [],
   currentIndex: 0,
   currentView: 'study',
   cardRevealed: false,
+  meaningExpanded: false,
+  preferredExtTab: 'memory', // 记住用户偏好的拓展选项卡
+  activeExtTab: 'memory',
+  focusMode: false,
   listFilter: 'all',
   listSearch: '',
   listMask: false,
@@ -1553,11 +1557,8 @@ const app = {
   walkmanActive: false,
   walkmanPaused: false,
   walkmanRunId: 0,
-  // PWA 安装事件
   deferredInstallPrompt: null,
-  // 导入临时缓存
   pendingImport: null,
-  // 打卡海报最新 DataURL
   lastPosterUrl: '',
 };
 
@@ -1572,7 +1573,7 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.hidden = true;
-  }, 2400);
+  }, 2300);
 }
 
 function escapeHtml(str) {
@@ -1600,6 +1601,15 @@ function speakWithUserPrefs(text, accentOverride = null) {
     rate: app.state.rate,
     offlineOnly: Boolean(app.state.offlineSpeechOnly),
   });
+}
+
+function hidePopoverSafe(id) {
+  const el = document.getElementById(id);
+  if (el && typeof el.hidePopover === 'function') {
+    try {
+      el.hidePopover();
+    } catch (_) {}
+  }
 }
 
 /* ==========================================================================
@@ -1670,7 +1680,7 @@ function syncSchemeSettingsUI() {
 }
 
 /* ==========================================================================
-   Safari 等浏览器 Dialog Light-Dismiss 回退
+   Dialog Light-Dismiss 回退 + 原生 Popover 锚定 + 顶部高度实时同步
    ========================================================================== */
 function installDialogLightDismissFallback() {
   if (!('closedBy' in HTMLDialogElement.prototype)) {
@@ -1695,21 +1705,73 @@ function installDialogLightDismissFallback() {
   }
 }
 
+function bindPopoverPositioning(triggerId, popoverId, alignRight = false) {
+  const trigger = document.getElementById(triggerId);
+  const pop = document.getElementById(popoverId);
+  if (!trigger || !pop) return;
+
+  const position = () => {
+    const tr = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const popW = pop.offsetWidth || 225;
+    let left = alignRight ? tr.right - popW : tr.left;
+    left = Math.max(10, Math.min(left, vw - popW - 10));
+    const top = Math.min(tr.bottom + 6, window.innerHeight - 80);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+  };
+
+  pop.addEventListener('toggle', (e) => {
+    if (e.newState === 'open') position();
+  });
+}
+
+function syncChromeHeightVar() {
+  const header = document.querySelector('.chrome-header');
+  const walkman = $('#walkman-bar');
+  const h = (header?.offsetHeight || 96) + (walkman && !walkman.hidden ? walkman.offsetHeight : 0);
+  document.documentElement.style.setProperty('--chrome-h', `${h}px`);
+}
+
 /* ==========================================================================
-   离线状态徽章 & PWA Service Worker 注册
+   专注模式（仅切布局状态，退出时完整保留当前词、进度与笔记）
+   ========================================================================== */
+function applyFontScale(scale) {
+  const valid = scale === 'lg' || scale === 'xl' ? scale : 'md';
+  document.documentElement.dataset.fontScale = valid;
+  for (const r of $$('input[name="fontScale"]')) {
+    r.checked = r.value === valid;
+  }
+  syncChromeHeightVar();
+}
+
+function setFocusMode(enabled) {
+  app.focusMode = Boolean(enabled);
+  document.body.dataset.focus = app.focusMode ? 'true' : 'false';
+  const btn = $('#btn-focus-mode');
+  if (btn) {
+    btn.classList.toggle('is-active', app.focusMode);
+    btn.setAttribute('aria-pressed', String(app.focusMode));
+    const lbl = btn.querySelector('.focus-toggle-label');
+    if (lbl) lbl.textContent = app.focusMode ? '退出专注' : '专注';
+  }
+}
+
+/* ==========================================================================
+   离线状态徽章 & PWA
    ========================================================================== */
 function updateRuntimeBadge() {
   const badge = $('#runtime-mode-badge');
   if (!badge) return;
   const isFile = window.location.protocol === 'file:';
   if (isFile) {
-    badge.textContent = '本地离线版';
+    badge.textContent = '本地离线';
     badge.classList.remove('is-offline');
   } else if (!navigator.onLine) {
-    badge.textContent = '当前断网 · 离线畅学';
+    badge.textContent = '离线模式';
     badge.classList.add('is-offline');
   } else {
-    badge.textContent = '在线 + 离线可用';
+    badge.textContent = '离线可用';
     badge.classList.remove('is-offline');
   }
 }
@@ -1751,9 +1813,9 @@ async function cacheAllBooksOffline() {
       done++;
       status.textContent = `已缓存 ${done} / ${app.builtinCatalog.length} 本词库（${book.name}）...`;
     }
-    status.textContent = '全部 5 大词库（20,742 词）已离线缓存至本设备！断网或开启飞行模式均可照常学习。';
+    status.textContent = '全部 5 大词库（20,742 词）已离线缓存至本设备，断网飞行模式均可畅学。';
     showToast('全部词库离线缓存完成！');
-  } catch (err) {
+  } catch (_) {
     status.textContent = '离线缓存过程中网络中断，请稍后重试。';
     showToast('缓存失败，请检查网络连接');
   } finally {
@@ -1763,7 +1825,7 @@ async function cacheAllBooksOffline() {
 }
 
 /* ==========================================================================
-   双协议词库动态加载器（file:// 与 http(s):// 100% 通用）
+   双协议词库动态加载器
    ========================================================================== */
 function loadBookScript(fileUrl, bookId) {
   return new Promise((resolve, reject) => {
@@ -1862,6 +1924,7 @@ async function selectBook(bookId, { forceNewBatch = false } = {}) {
     }
     app.currentIndex = 0;
     app.cardRevealed = false;
+    app.meaningExpanded = false;
     await hydrateCachedEnrichments(app.dailyWords);
   } catch (err) {
     console.error(err);
@@ -1870,7 +1933,7 @@ async function selectBook(bookId, { forceNewBatch = false } = {}) {
     loading.hidden = true;
   }
 
-  renderHeaderAndBanner();
+  renderHeaderAndStats();
   switchView(app.currentView, { resetQuiz: true });
 }
 
@@ -1884,13 +1947,14 @@ async function hydrateCachedEnrichments(words) {
 }
 
 /* ==========================================================================
-   顶部与每日概览 + 熟练度仪表盘渲染
+   顶部极简状态条 & 右栏统计面板渲染
    ========================================================================== */
-function renderHeaderAndBanner() {
+function renderHeaderAndStats() {
   const meta = getBookMetaById(app.state.activeBookId);
   const dt = getDisplayDate();
   $('#today-date-en').textContent = dt.en;
-  $('#today-date-cn').textContent = dt.cn;
+  $('#today-date-short').textContent = dt.en;
+  $('#welcome-date-cn').textContent = dt.cn;
   $('#daily-quote-en').textContent = `${app.todayQuote.en} — ${app.todayQuote.author}`;
   $('#daily-quote-cn').textContent = app.todayQuote.cn;
 
@@ -1898,12 +1962,9 @@ function renderHeaderAndBanner() {
     $('#active-book-name').textContent = meta.name;
     $('#active-book-count').textContent = `${(meta.count ?? app.currentBookWords.length).toLocaleString()} 词`;
     $('#active-book-dot').style.background = meta.accent || 'var(--terra)';
-    $('#banner-book-title').textContent = meta.name;
-    $('#banner-book-subtitle').textContent = meta.subtitle || '';
-    $('#banner-book-level').textContent = meta.level || '自定义';
   }
 
-  for (const btn of $$('#goal-pills .pill-btn')) {
+  for (const btn of $$('#goal-pills .pill-btn[data-goal]')) {
     btn.classList.toggle('is-active', Number(btn.dataset.goal) === app.state.dailyGoal);
   }
 
@@ -1919,8 +1980,7 @@ function renderHeaderAndBanner() {
   }
   const starCount = Object.values(app.state.progress).filter((p) => p?.starred).length;
 
-  $('#today-progress-label').innerHTML = `今日已学 <strong>${reviewed} / ${total}</strong> 词`;
-  $('#today-substats').textContent = `已掌握 ${mastered} · 待强化 ${needReview} · 生词本 ${starCount}`;
+  $('#today-progress-label').innerHTML = `今日 <strong>${reviewed} / ${total}</strong> 词`;
   const bar = $('#today-progress-bar');
   bar.max = Math.max(1, total);
   bar.value = reviewed;
@@ -1929,7 +1989,11 @@ function renderHeaderAndBanner() {
   const streak = getStreakDays(app.state);
   $('#streak-count').textContent = `${streak} 天`;
 
-  // 熟练度分层条
+  // 右侧 25% 统计栏
+  $('#stat-today-mastered').textContent = mastered;
+  $('#stat-today-review').textContent = needReview;
+  $('#stat-star-count').textContent = starCount;
+
   const stats = getGlobalStats(app.state, app.currentBookWords);
   $('#book-total-progress').textContent = `${stats.bookMastered} / ${stats.bookTotal}`;
   const mPct = stats.bookTotal ? (stats.bookMastered / stats.bookTotal) * 100 : 0;
@@ -1955,7 +2019,7 @@ function renderHeatmap() {
 }
 
 /* ==========================================================================
-   磨耳朵随身听（Audio Walkman）
+   磨耳朵随身听
    ========================================================================== */
 function waitMs(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -1971,20 +2035,19 @@ async function runWalkmanLoop(runId) {
     if (!entry) break;
     $('#walkman-current-word').textContent = `${String(app.currentIndex + 1).padStart(2, '0')}. ${entry.w}`;
     $('#walkman-status-text').textContent = entry.tr?.[0]?.cn || '正在朗读单词...';
-    if (app.currentView === 'study') renderStudyView();
+    if (app.currentView === 'study') renderStudyView({ resetScroll: true });
 
     await speakWithUserPrefs(entry.w);
     if (!app.walkmanActive || app.walkmanRunId !== runId) break;
-    await waitMs(700);
+    await waitMs(650);
     if (!app.walkmanActive || app.walkmanRunId !== runId) break;
     while (app.walkmanPaused && app.walkmanActive && app.walkmanRunId === runId) await waitMs(220);
 
-    // 复读一遍加深印象
     await speakWithUserPrefs(entry.w);
     if (!app.walkmanActive || app.walkmanRunId !== runId) break;
 
     if ($('#chk-walkman-example')?.checked && entry.ex?.[0]?.[0]) {
-      await waitMs(550);
+      await waitMs(500);
       if (!app.walkmanActive || app.walkmanRunId !== runId) break;
       while (app.walkmanPaused && app.walkmanActive && app.walkmanRunId === runId) await waitMs(220);
       $('#walkman-status-text').textContent = `例句：${entry.ex[0][0]}`;
@@ -1992,16 +2055,18 @@ async function runWalkmanLoop(runId) {
     }
 
     if (!app.walkmanActive || app.walkmanRunId !== runId) break;
-    await waitMs(1100);
+    await waitMs(1050);
     if (!app.walkmanActive || app.walkmanRunId !== runId) break;
     while (app.walkmanPaused && app.walkmanActive && app.walkmanRunId === runId) await waitMs(220);
 
     if (app.currentIndex + 1 < app.dailyWords.length) {
       app.currentIndex++;
       app.cardRevealed = false;
+      app.meaningExpanded = false;
     } else if ($('#chk-walkman-loop')?.checked) {
       app.currentIndex = 0;
       app.cardRevealed = false;
+      app.meaningExpanded = false;
     } else {
       stopWalkman();
       showToast('本轮磨耳朵连播已完成');
@@ -2023,6 +2088,7 @@ function startWalkman() {
   bar.classList.remove('is-paused');
   $('#btn-walkman-pause').textContent = '暂停';
   $('#btn-walkman-toggle').classList.add('is-active-toggle');
+  syncChromeHeightVar();
   runWalkmanLoop(app.walkmanRunId);
 }
 
@@ -2034,14 +2100,181 @@ function stopWalkman() {
   stopSpeaking();
   $('#walkman-bar').hidden = true;
   $('#btn-walkman-toggle').classList.remove('is-active-toggle');
+  syncChromeHeightVar();
 }
 
 /* ==========================================================================
-   视图 1：沉浸精学卡片渲染（7 维配套 + 拼写练手 + 个人笔记）
+   视图 1：一屏闭环精学词卡 + 拓展选项卡（只更新详情区，固定反馈栏零跳动）
    ========================================================================== */
-function renderStudyView() {
+function getAvailableExtTabs(entry) {
+  const wordKey = entry.w.toLowerCase();
+  const hasNote = Boolean(app.state.notes?.[wordKey]?.trim());
+  const tabs = [];
+  if (entry.rem) tabs.push({ key: 'memory', label: '助记' });
+  if (entry.ph?.length) tabs.push({ key: 'phrases', label: `搭配 (${entry.ph.length})` });
+  if (entry.ex && entry.ex.length > 1) tabs.push({ key: 'examples', label: `更多例句 (${entry.ex.length - 1})` });
+  if (entry.rel?.length || entry.syn?.length) tabs.push({ key: 'relations', label: '词族与近义' });
+  if (entry.q) tabs.push({ key: 'exam', label: '真题', dot: 'terra' });
+  tabs.push({ key: 'note', label: '笔记', dot: hasNote ? 'ok' : '' });
+  return tabs;
+}
+
+function buildExtPanelHtml(entry, tabKey) {
+  const wordKey = entry.w.toLowerCase();
+  if (tabKey === 'memory' && entry.rem) {
+    return `<div class="memory-callout">${escapeHtml(entry.rem)}</div>`;
+  }
+
+  if (tabKey === 'phrases' && entry.ph?.length) {
+    return `<div class="phrase-grid">
+      ${entry.ph
+        .map(
+          ([en, cn]) => `
+        <button type="button" class="phrase-chip" data-speak="${escapeHtml(en)}">
+          <span class="phrase-en">${escapeHtml(en)}</span>
+          ${cn ? `<span class="phrase-cn">${escapeHtml(cn)}</span>` : ''}
+        </button>`
+        )
+        .join('')}
+    </div>`;
+  }
+
+  if (tabKey === 'examples' && entry.ex?.length > 1) {
+    return `<div class="example-list">
+      ${entry.ex
+        .slice(1)
+        .map(
+          ([en, cn]) => `
+        <div class="example-item">
+          <div class="example-body">
+            <div class="example-en">${highlightWordInSentence(en, entry.w)}</div>
+            ${cn ? `<div class="example-cn${app.state.hideExampleCn ? ' is-blurred' : ''}" data-toggle-blur>${escapeHtml(cn)}</div>` : ''}
+          </div>
+          <button type="button" class="speak-mini-btn" data-speak="${escapeHtml(en)}" title="朗读例句" aria-label="朗读例句">
+            <svg class="icon-xs" viewBox="0 0 16 16" fill="none"><path d="M2.5 6v4h2.8l3.5 3V3L5.3 6H2.5zM11.4 5.2a3.8 3.8 0 010 5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>`
+        )
+        .join('')}
+    </div>`;
+  }
+
+  if (tabKey === 'relations' && (entry.rel?.length || entry.syn?.length)) {
+    return `<div class="card-two-col">
+      ${
+        entry.rel?.length
+          ? `<div class="sub-card">
+              <div class="section-label"><span>同根词</span><span>点击查词</span></div>
+              <ul class="rel-list">
+                ${entry.rel
+                  .map(
+                    ([pos, rw, rcn]) => `
+                  <li class="rel-item">
+                    <span class="rel-pos">${escapeHtml(pos)}</span>
+                    <button type="button" class="rel-word-btn" data-lookup-word="${escapeHtml(rw)}">${escapeHtml(rw)}</button>
+                    <span class="rel-cn">${escapeHtml(rcn)}</span>
+                  </li>`
+                  )
+                  .join('')}
+              </ul>
+            </div>`
+          : ''
+      }
+      ${
+        entry.syn?.length
+          ? `<div class="sub-card">
+              <div class="section-label"><span>近义词</span><span>点击查词</span></div>
+              ${entry.syn
+                .map(
+                  ([pos, cn, ws]) => `
+                <div class="syn-group">
+                  <div class="syn-meaning">${pos ? `<em>${escapeHtml(pos)}</em> ` : ''}${escapeHtml(cn)}</div>
+                  <div class="syn-pills">
+                    ${ws.map((sw) => `<button type="button" class="syn-pill" data-lookup-word="${escapeHtml(sw)}">${escapeHtml(sw)}</button>`).join('')}
+                  </div>
+                </div>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+  }
+
+  if (tabKey === 'exam' && entry.q) {
+    return `<div class="mini-exam-box">
+      <p class="mini-exam-q">${escapeHtml(entry.q.s)}</p>
+      <div class="mini-exam-choices">
+        ${entry.q.c
+          .map(
+            (choice, i) => `
+          <button type="button" class="mini-choice-btn" data-mini-choice="${i}">
+            <strong>${String.fromCharCode(65 + i)}.</strong> ${escapeHtml(choice)}
+          </button>`
+          )
+          .join('')}
+      </div>
+      <div class="mini-exam-explain" id="mini-exam-explain" hidden>${escapeHtml(entry.q.e || '')}</div>
+    </div>`;
+  }
+
+  // 默认笔记面板
+  const userNote = app.state.notes?.[wordKey] || '';
+  return `<div class="note-panel-wrap">
+    <div class="section-label"><span>我的记忆笔记</span><span id="note-save-state">${userNote ? '已自动保存' : '自动保存至本地'}</span></div>
+    <textarea id="word-personal-note" class="note-textarea" placeholder="写下你的谐音联想、易混提醒或阅读摘录...">${escapeHtml(userNote)}</textarea>
+  </div>`;
+}
+
+function bindExtPanelEvents(panelEl, entry) {
+  panelEl.querySelectorAll('[data-speak]').forEach((btn) => {
+    btn.addEventListener('click', () => speakWithUserPrefs(btn.dataset.speak));
+  });
+  panelEl.querySelectorAll('[data-lookup-word]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      speakWithUserPrefs(btn.dataset.lookupWord);
+      openLookupDialog(btn.dataset.lookupWord);
+    });
+  });
+  panelEl.querySelectorAll('[data-toggle-blur]').forEach((el) => {
+    el.addEventListener('click', () => el.classList.toggle('is-blurred'));
+  });
+
+  if (entry.q) {
+    const btns = panelEl.querySelectorAll('[data-mini-choice]');
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const picked = Number(btn.dataset.miniChoice);
+        btns.forEach((b, i) => {
+          b.disabled = true;
+          if (i === entry.q.a) b.classList.add('is-correct');
+          else if (i === picked) b.classList.add('is-wrong');
+        });
+        const exp = panelEl.querySelector('#mini-exam-explain');
+        if (exp) exp.hidden = false;
+      });
+    });
+  }
+
+  const noteArea = panelEl.querySelector('#word-personal-note');
+  if (noteArea) {
+    let saveTimer = null;
+    noteArea.addEventListener('input', () => {
+      const st = panelEl.querySelector('#note-save-state');
+      if (st) st.textContent = '保存中...';
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        setWordNote(app.state, entry.w, noteArea.value);
+        if (st) st.textContent = noteArea.value.trim() ? '已自动保存至本地' : '笔记已清空';
+      }, 280);
+    });
+  }
+}
+
+function renderStudyView({ resetScroll = false } = {}) {
   const total = app.dailyWords.length;
   const cardBody = $('#word-card-body');
+  const scrollBox = $('#word-card-scroll');
 
   for (const btn of $$('[data-accent]')) {
     btn.classList.toggle('is-active', btn.dataset.accent === app.state.accent);
@@ -2070,12 +2303,8 @@ function renderStudyView() {
   const entry = app.dailyWords[app.currentIndex];
   const wordKey = entry.w.toLowerCase();
   const prog = app.state.progress[wordKey] || { status: 'new', starred: false };
-  const userNote = app.state.notes?.[wordKey] || '';
 
   $('#card-index-label').textContent = `${String(app.currentIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
-  const starBtn = $('#btn-star-word');
-  starBtn.classList.toggle('is-starred', Boolean(prog.starred));
-  starBtn.setAttribute('aria-pressed', String(Boolean(prog.starred)));
 
   for (const btn of $$('.mastery-btn')) {
     btn.classList.toggle('is-selected', btn.dataset.status === prog.status);
@@ -2088,213 +2317,174 @@ function renderStudyView() {
       ? { cls: 'is-fuzzy', text: '有点模糊' }
       : prog.status === 'hard'
       ? { cls: 'is-hard', text: '待复习' }
-      : { cls: '', text: '新词待学' };
+      : { cls: '', text: '新词' };
 
   const masked = Boolean(app.state.maskMeaning) && !app.cardRevealed;
 
-  // 随手拼写练手区
-  const typingHtml = app.state.showTypingPractice
-    ? `<section class="typing-practice-box">
-        <div class="section-kicker" style="margin:0;"><span>随手拼写练手 · TYPE TO PRACTICE</span><span class="typing-status" id="typing-status">敲击键盘练习拼写</span></div>
-        <div class="typing-char-track" id="typing-char-track">${[...entry.w]
-          .map((ch) => `<span class="tp-char">${escapeHtml(ch === ' ' ? '␣' : ch)}</span>`)
-          .join('')}</div>
-        <div class="typing-input-row">
-          <input type="text" class="typing-input" id="typing-practice-input" autocomplete="off" spellcheck="false" placeholder="在此输入 ${escapeHtml(entry.w)} 强化拼写肌肉记忆...">
-        </div>
-      </section>`
-    : '';
+  // 核心中文释义：默认精简展示前 2 条中文义，如有英英释义或超过 2 条义项则提供一键展开
+  const allTr = entry.tr || [];
+  const hasExpandableMeaning = allTr.length > 2 || allTr.some((t) => Boolean(t.en));
+  const visibleTr = app.meaningExpanded ? allTr : allTr.slice(0, 2);
 
-  const meaningsHtml = (entry.tr || [])
+  const meaningsHtml = visibleTr
     .map(
       (t) => `
       <li class="meaning-item">
         ${t.p ? `<span class="pos-badge">${escapeHtml(t.p)}</span>` : ''}
         <div class="meaning-text-wrap">
           ${t.cn ? `<span class="meaning-cn">${escapeHtml(t.cn)}</span>` : ''}
-          ${t.en ? `<span class="meaning-en">${escapeHtml(t.en)}</span>` : ''}
+          ${app.meaningExpanded && t.en ? `<span class="meaning-en">${escapeHtml(t.en)}</span>` : !t.cn && t.en ? `<span class="meaning-en">${escapeHtml(t.en)}</span>` : ''}
         </div>
       </li>`
     )
     .join('');
 
-  const memoryHtml = entry.rem
+  // 首条典型双语例句常驻首屏
+  const firstEx = entry.ex?.[0];
+  const leadExampleHtml = firstEx
     ? `<section>
-        <h3 class="section-kicker">词源与助记 · MEMORY HOOK</h3>
-        <div class="memory-callout">${escapeHtml(entry.rem)}</div>
-      </section>`
-    : '';
-
-  const phrasesHtml = entry.ph?.length
-    ? `<section>
-        <h3 class="section-kicker"><span>地道搭配 · COLLOCATIONS</span><span>点击短语可朗读</span></h3>
-        <div class="phrase-grid">
-          ${entry.ph
-            .map(
-              ([en, cn]) => `
-            <button type="button" class="phrase-chip" data-speak="${escapeHtml(en)}">
-              <span class="phrase-en">${escapeHtml(en)}</span>
-              ${cn ? `<span class="phrase-cn">${escapeHtml(cn)}</span>` : ''}
-            </button>`
-            )
-            .join('')}
+        <div class="section-label"><span>典型例句</span><span>${app.state.hideExampleCn ? '点击译文展开' : ''}</span></div>
+        <div class="lead-example-card">
+          <div class="example-body">
+            <div class="example-en">${highlightWordInSentence(firstEx[0], entry.w)}</div>
+            ${firstEx[1] ? `<div class="example-cn${app.state.hideExampleCn ? ' is-blurred' : ''}" data-toggle-blur>${escapeHtml(firstEx[1])}</div>` : ''}
+          </div>
+          <button type="button" class="speak-mini-btn" data-speak="${escapeHtml(firstEx[0])}" title="朗读此例句" aria-label="朗读例句">
+            <svg class="icon-xs" viewBox="0 0 16 16" fill="none"><path d="M2.5 6v4h2.8l3.5 3V3L5.3 6H2.5zM11.4 5.2a3.8 3.8 0 010 5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </div>
       </section>`
     : '';
 
-  const examplesHtml = entry.ex?.length
-    ? `<section>
-        <h3 class="section-kicker"><span>语境例句 · IN CONTEXT</span><span>${app.state.hideExampleCn ? '点击译文揭晓' : '高亮显示目标词'}</span></h3>
-        <div class="example-list">
-          ${entry.ex
-            .map(
-              ([en, cn]) => `
-            <div class="example-item">
-              <div class="example-body">
-                <div class="example-en">${highlightWordInSentence(en, entry.w)}</div>
-                ${cn ? `<div class="example-cn${app.state.hideExampleCn ? ' is-blurred' : ''}" data-toggle-blur>${escapeHtml(cn)}</div>` : ''}
-              </div>
-              <button type="button" class="speak-mini-btn" data-speak="${escapeHtml(en)}" title="朗读此例句" aria-label="朗读例句">
-                <svg class="icon-xs" viewBox="0 0 16 16" fill="none"><path d="M2.5 6v4h2.8l3.5 3V3L5.3 6H2.5zM11.4 5.2a3.8 3.8 0 010 5.6M13.2 3.5a6.2 6.2 0 010 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-            </div>`
-            )
-            .join('')}
-        </div>
+  // 随手拼写练手区
+  const typingHtml = app.state.showTypingPractice
+    ? `<section class="typing-practice-box">
+        <div class="section-label" style="margin:0;"><span>拼写练手</span><span class="typing-status" id="typing-status">敲击键盘练习拼写</span></div>
+        <div class="typing-char-track" id="typing-char-track">${[...entry.w]
+          .map((ch) => `<span class="tp-char">${escapeHtml(ch === ' ' ? '␣' : ch)}</span>`)
+          .join('')}</div>
+        <input type="text" class="typing-input" id="typing-practice-input" autocomplete="off" spellcheck="false" placeholder="输入 ${escapeHtml(entry.w)} 强化肌肉记忆...">
       </section>`
     : '';
 
-  const hasRel = Boolean(entry.rel?.length);
-  const hasSyn = Boolean(entry.syn?.length);
-  const familyAndSynHtml =
-    hasRel || hasSyn
-      ? `<section class="card-two-col">
-          ${
-            hasRel
-              ? `<div class="sub-card">
-                  <h3 class="section-kicker"><span>同根词族 · WORD FAMILY</span><span>点击可查</span></h3>
-                  <ul class="rel-list">
-                    ${entry.rel
-                      .map(
-                        ([pos, rw, rcn]) => `
-                      <li class="rel-item">
-                        <span class="rel-pos">${escapeHtml(pos)}</span>
-                        <button type="button" class="rel-word-btn" data-lookup-word="${escapeHtml(rw)}" title="点击速查与朗读">${escapeHtml(rw)}</button>
-                        <span class="rel-cn">${escapeHtml(rcn)}</span>
-                      </li>`
-                      )
-                      .join('')}
-                  </ul>
-                </div>`
-              : ''
-          }
-          ${
-            hasSyn
-              ? `<div class="sub-card">
-                  <h3 class="section-kicker"><span>近义替换 · SYNONYMS</span><span>点击可查</span></h3>
-                  ${entry.syn
-                    .map(
-                      ([pos, cn, ws]) => `
-                    <div class="syn-group">
-                      <div class="syn-meaning">${pos ? `<em>${escapeHtml(pos)}</em> ` : ''}${escapeHtml(cn)}</div>
-                      <div class="syn-pills">
-                        ${ws.map((sw) => `<button type="button" class="syn-pill" data-lookup-word="${escapeHtml(sw)}" title="点击速查与朗读">${escapeHtml(sw)}</button>`).join('')}
-                      </div>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }
-        </section>`
-      : '';
+  // 拓展内容选项卡（匹配偏好 tab 或自动落到第一个可用 tab）
+  const extTabs = getAvailableExtTabs(entry);
+  const matchedTab = extTabs.find((t) => t.key === app.preferredExtTab) || extTabs[0];
+  app.activeExtTab = matchedTab ? matchedTab.key : 'note';
 
-  const miniExamHtml = entry.q
-    ? `<section class="mini-exam-box" id="mini-exam-box">
-        <h3 class="section-kicker">随堂真题实战 · EXAM CHECK</h3>
-        <p class="mini-exam-q">${escapeHtml(entry.q.s)}</p>
-        <div class="mini-exam-choices">
-          ${entry.q.c
-            .map(
-              (choice, i) => `
-            <button type="button" class="mini-choice-btn" data-mini-choice="${i}">
-              <strong>${String.fromCharCode(65 + i)}.</strong> ${escapeHtml(choice)}
-            </button>`
-            )
-            .join('')}
-        </div>
-        <div class="mini-exam-explain" id="mini-exam-explain" hidden>${escapeHtml(entry.q.e || '')}</div>
-      </section>`
-    : '';
-
-  const personalNoteHtml = `
-    <section class="note-box">
-      <div class="section-kicker"><span>我的记忆笔记 · MY NOTE</span><span id="note-save-state">${userNote ? '已自动保存' : '随手记下你的联想或易混提醒'}</span></div>
-      <textarea id="word-personal-note" class="note-textarea" placeholder="写下专属助记梗、阅读摘录或易混词对比，自动保存在本地并可导出 Markdown...">${escapeHtml(userNote)}</textarea>
+  const extTabsHtml = `
+    <section class="ext-tabs-section" aria-label="拓展学习资料">
+      <div class="ext-tab-bar" role="tablist">
+        ${extTabs
+          .map(
+            (t) => `
+          <button type="button" class="ext-tab-btn${t.key === app.activeExtTab ? ' is-active' : ''}" data-ext-tab="${t.key}" role="tab" aria-selected="${t.key === app.activeExtTab}">
+            <span>${escapeHtml(t.label)}</span>
+            ${t.dot ? `<span class="tab-badge-dot${t.dot === 'ok' ? ' is-ok' : ''}" aria-hidden="true"></span>` : ''}
+          </button>`
+          )
+          .join('')}
+      </div>
+      <div class="ext-tab-panel" id="ext-tab-panel" role="tabpanel">
+        ${buildExtPanelHtml(entry, app.activeExtTab)}
+      </div>
     </section>`;
 
   cardBody.innerHTML = `
     <header class="word-head-section">
-      <div class="word-title-wrap">
+      <button type="button" class="mobile-head-arrow" id="btn-mob-prev" aria-label="上一个单词">‹</button>
+      <div class="word-head-main">
         <div class="word-headword-row">
-          <h2 class="word-headword">${escapeHtml(entry.w)}</h2>
+          <h1 class="word-headword">${escapeHtml(entry.w)}</h1>
           ${entry.syl && entry.syl !== entry.w ? `<span class="word-syllables" title="音节拆分">${escapeHtml(entry.syl)}</span>` : ''}
         </div>
         <div class="phonetic-row">
           <button type="button" class="phonetic-btn" data-speak-accent="us" title="美式朗读 (R)">
             <span class="phonetic-tag">US</span>
-            <span class="phonetic-ipa">${entry.us ? `/${escapeHtml(entry.us)}/` : '点击发音'}</span>
+            <span class="phonetic-ipa">${entry.us ? `/${escapeHtml(entry.us)}/` : '发音'}</span>
             <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6v4h2.8l3.5 3V3L5.3 6H2.5zM11.4 5.2a3.8 3.8 0 010 5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <button type="button" class="phonetic-btn" data-speak-accent="uk" title="英式朗读">
             <span class="phonetic-tag">UK</span>
-            <span class="phonetic-ipa">${entry.uk ? `/${escapeHtml(entry.uk)}/` : '点击发音'}</span>
+            <span class="phonetic-ipa">${entry.uk ? `/${escapeHtml(entry.uk)}/` : '发音'}</span>
             <svg class="icon-xs" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 6v4h2.8l3.5 3V3L5.3 6H2.5zM11.4 5.2a3.8 3.8 0 010 5.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
       </div>
-      <span class="status-stamp ${statusLabel.cls}">${statusLabel.text}</span>
+      <div class="word-head-right">
+        <span class="status-stamp ${statusLabel.cls}">${statusLabel.text}</span>
+        <button type="button" class="star-btn${prog.starred ? ' is-starred' : ''}" id="btn-star-word" aria-pressed="${Boolean(prog.starred)}" title="收藏到生词本 (S)">
+          <svg class="icon-xs" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M10 2.7l2.25 4.56 5.03.73-3.64 3.55.86 5.01L10 14.18l-4.5 2.37.86-5.01L2.72 7.99l5.03-.73L10 2.7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+          <span>${prog.starred ? '已收藏' : '收藏'}</span>
+        </button>
+      </div>
+      <button type="button" class="mobile-head-arrow" id="btn-mob-next" aria-label="下一个单词">›</button>
     </header>
 
     ${typingHtml}
 
     <section class="meaning-block${masked ? ' is-masked-panel' : ''}" id="meaning-panel">
-      <h3 class="section-kicker">双语释义 · DEFINITIONS</h3>
+      <div class="section-label">
+        <span>核心释义</span>
+        ${
+          hasExpandableMeaning
+            ? `<button type="button" class="text-link-btn" id="btn-toggle-meaning">${app.meaningExpanded ? '收起完整释义 ▴' : '展开英英 / 完整释义 ▾'}</button>`
+            : ''
+        }
+      </div>
       <div class="maskable-content">
         <ul class="meaning-list">${meaningsHtml}</ul>
       </div>
       ${masked ? `<div class="mask-overlay-hint">点击此处或按 Space 揭晓释义</div>` : ''}
     </section>
 
-    ${memoryHtml}
-    ${phrasesHtml}
-    ${examplesHtml}
-    ${familyAndSynHtml}
-    ${miniExamHtml}
-    ${personalNoteHtml}
+    ${leadExampleHtml}
+    ${extTabsHtml}
   `;
 
-  // 卡片事件绑定
+  if (resetScroll && scrollBox) {
+    scrollBox.scrollTop = 0;
+  }
+
+  // 卡片核心区事件
+  $('#btn-mob-prev')?.addEventListener('click', () => stepWord(-1));
+  $('#btn-mob-next')?.addEventListener('click', () => stepWord(1));
+
+  $('#btn-star-word')?.addEventListener('click', () => {
+    const starred = toggleWordStar(app.state, entry, app.state.activeBookId);
+    renderHeaderAndStats();
+    const sbtn = $('#btn-star-word');
+    if (sbtn) {
+      sbtn.classList.toggle('is-starred', starred);
+      sbtn.setAttribute('aria-pressed', String(starred));
+      const sp = sbtn.querySelector('span');
+      if (sp) sp.textContent = starred ? '已收藏' : '收藏';
+    }
+    showToast(starred ? `已将「${entry.w}」加入生词本` : `已将「${entry.w}」移出生词本`);
+  });
+
+  $('#btn-toggle-meaning')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    app.meaningExpanded = !app.meaningExpanded;
+    renderStudyView({ resetScroll: false });
+  });
+
   cardBody.querySelectorAll('[data-speak-accent]').forEach((btn) => {
     btn.addEventListener('click', () => speakWithUserPrefs(entry.w, btn.dataset.speakAccent));
   });
-  cardBody.querySelectorAll('[data-speak]').forEach((btn) => {
+  cardBody.querySelectorAll('.lead-example-card [data-speak]').forEach((btn) => {
     btn.addEventListener('click', () => speakWithUserPrefs(btn.dataset.speak));
   });
-  cardBody.querySelectorAll('[data-lookup-word]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const targetW = btn.dataset.lookupWord;
-      speakWithUserPrefs(targetW);
-      openLookupDialog(targetW);
-    });
-  });
-  cardBody.querySelectorAll('[data-toggle-blur]').forEach((el) => {
+  cardBody.querySelectorAll('.lead-example-card [data-toggle-blur]').forEach((el) => {
     el.addEventListener('click', () => el.classList.toggle('is-blurred'));
   });
+
   if (masked) {
     $('#meaning-panel')?.addEventListener('click', () => {
       app.cardRevealed = true;
-      renderStudyView();
+      renderStudyView({ resetScroll: false });
     });
   }
 
@@ -2328,40 +2518,30 @@ function renderStudyView() {
     });
   }
 
-  // 个人记忆笔记自动保存
-  const noteArea = $('#word-personal-note');
-  if (noteArea) {
-    let saveTimer = null;
-    noteArea.addEventListener('input', () => {
-      $('#note-save-state').textContent = '保存中...';
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        setWordNote(app.state, entry.w, noteArea.value);
-        $('#note-save-state').textContent = noteArea.value.trim() ? '已自动保存至本地' : '笔记已清空';
-      }, 300);
-    });
-  }
-
-  // 随堂真题互动
-  if (entry.q) {
-    const btns = cardBody.querySelectorAll('[data-mini-choice]');
-    btns.forEach((btn) => {
+  // 拓展选项卡事件（切换时仅更新详情区，整卡不跳动）
+  const extPanel = $('#ext-tab-panel');
+  if (extPanel) {
+    bindExtPanelEvents(extPanel, entry);
+    cardBody.querySelectorAll('[data-ext-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const picked = Number(btn.dataset.miniChoice);
-        btns.forEach((b, i) => {
-          b.disabled = true;
-          if (i === entry.q.a) b.classList.add('is-correct');
-          else if (i === picked) b.classList.add('is-wrong');
+        const key = btn.dataset.extTab;
+        if (key === app.activeExtTab) return;
+        app.activeExtTab = key;
+        app.preferredExtTab = key;
+        cardBody.querySelectorAll('[data-ext-tab]').forEach((b) => {
+          const active = b.dataset.extTab === key;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-selected', String(active));
         });
-        const exp = $('#mini-exam-explain');
-        if (exp) exp.hidden = false;
+        extPanel.innerHTML = buildExtPanelHtml(entry, key);
+        bindExtPanelEvents(extPanel, entry);
       });
     });
   }
 
   renderDailyRail();
 
-  if (app.state.autoSpeak && !app.walkmanActive) {
+  if (app.state.autoSpeak && !app.walkmanActive && resetScroll) {
     speakWithUserPrefs(entry.w);
   }
 }
@@ -2386,7 +2566,8 @@ function renderDailyRail() {
     btn.addEventListener('click', () => {
       app.currentIndex = Number(btn.dataset.jump);
       app.cardRevealed = false;
-      renderStudyView();
+      app.meaningExpanded = false;
+      renderStudyView({ resetScroll: true });
     });
   });
 
@@ -2437,7 +2618,7 @@ function renderListView() {
           <div class="list-card-mean${app.listMask ? ' is-masked' : ''}">${escapeHtml(meanText)}</div>
           <div class="list-card-foot">
             <span>#${idx + 1} · ${badge}</span>
-            <span>${prog.starred ? '★ 已收藏' : '点击进入精学 →'}</span>
+            <span>${prog.starred ? '★ 已收藏' : '进入精学 →'}</span>
           </div>
         </article>`;
     })
@@ -2453,6 +2634,7 @@ function renderListView() {
     const open = () => {
       app.currentIndex = Number(card.dataset.openWord);
       app.cardRevealed = false;
+      app.meaningExpanded = false;
       switchView('study');
     };
     card.addEventListener('click', open);
@@ -2485,11 +2667,11 @@ function renderQuizQuestion() {
   if (app.quizIndex >= total) {
     const score = total ? Math.round((app.quizCorrect / total) * 100) : 0;
     recordQuizResult(app.state, score, app.state.activeBookId);
-    renderHeaderAndBanner();
+    renderHeaderAndStats();
 
     const wrongHtml = app.quizWrongWords.length
       ? `<div class="sub-card" style="width:100%; text-align:left;">
-          <h3 class="section-kicker">本轮错词（已自动标为待复习）</h3>
+          <div class="section-label">本轮错词（已自动加入待复习池）</div>
           <div class="phrase-grid">
             ${app.quizWrongWords
               .map(
@@ -2507,9 +2689,10 @@ function renderQuizQuestion() {
           <div class="checkin-stamp">✦ 今日学习打卡完成 · ${getTodayKey()}</div>
           <div class="quiz-score-circle">${score}%</div>
           <h2 style="margin:0; font-family:var(--font-serif);">答对 ${app.quizCorrect} / ${total} 题</h2>
+          <p class="hint-paragraph" style="margin:0;">“${escapeHtml(app.todayQuote.en)}” — ${escapeHtml(app.todayQuote.cn)}</p>
           ${wrongHtml}
-          <div class="dropzone-actions" style="margin-top:0.5rem;">
-            <button type="button" class="primary-btn" id="btn-quiz-poster">生成今日打卡纪念海报</button>
+          <div class="dropzone-actions">
+            <button type="button" class="primary-btn" id="btn-quiz-poster">生成今日打卡海报</button>
             <button type="button" class="ghost-btn" id="btn-quiz-again">再测一轮</button>
             <button type="button" class="ghost-btn" id="btn-quiz-export">导出 Markdown 笔记</button>
           </div>
@@ -2535,14 +2718,14 @@ function renderQuizQuestion() {
           <span class="quiz-type-badge">${escapeHtml(q.badge)}</span>
           <span>第 ${app.quizIndex + 1} / ${total} 题 · 当前答对 ${app.quizCorrect}</span>
         </div>
-        <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:0.7rem; flex-wrap:wrap;">
           <button type="button" class="primary-btn" id="btn-dict-speak">▶ 播放单词发音</button>
           <span class="word-syllables" id="dict-hint" hidden>${escapeHtml(q.hint)}</span>
-          <button type="button" class="ghost-btn btn-sm" id="btn-dict-hint">显示拼写提示</button>
+          <button type="button" class="ghost-btn btn-sm" id="btn-dict-hint">拼写提示</button>
         </div>
         <p class="quiz-subprompt">中文释义：<strong>${escapeHtml(q.prompt)}</strong></p>
         <form class="dictation-form" id="dictation-form">
-          <input type="text" class="dictation-input" id="dictation-input" autocomplete="off" spellcheck="false" placeholder="请输入你听到的英文单词..." autofocus>
+          <input type="text" class="dictation-input" id="dictation-input" autocomplete="off" spellcheck="false" placeholder="输入听到的英文单词..." autofocus>
           <button type="submit" class="primary-btn" id="btn-dict-submit">提交答案</button>
         </form>
         <div id="quiz-feedback-slot"></div>
@@ -2625,15 +2808,15 @@ function handleQuizAnswer(q, isCorrect, explainText) {
   } else {
     app.quizWrongWords.push(q.entry);
     setWordStatus(app.state, q.entry, 'hard', app.state.activeBookId);
-    renderHeaderAndBanner();
+    renderHeaderAndStats();
   }
   const slot = $('#quiz-feedback-slot');
   const isLast = app.quizIndex + 1 >= app.quizQuestions.length;
   slot.innerHTML = `
     <div class="quiz-feedback ${isCorrect ? 'is-ok' : 'is-err'}">
       <strong>${isCorrect ? '✓ 回答正确' : '✕ 回答有误（已自动加入待复习池）'}</strong>
-      <div style="font-size:0.88rem;">${escapeHtml(explainText)}</div>
-      <div style="margin-top:0.35rem;">
+      <div style="font-size:0.86rem;">${escapeHtml(explainText)}</div>
+      <div style="margin-top:0.3rem;">
         <button type="button" class="primary-btn" id="btn-quiz-next">${isLast ? '查看成绩单与打卡印章' : '继续下一题 →'}</button>
       </div>
     </div>`;
@@ -2694,7 +2877,7 @@ function searchLoadedDictionaries(query) {
 function renderLookupDetail(hit) {
   const detail = $('#lookup-detail');
   if (!hit) {
-    detail.innerHTML = `<div class="empty-state">未在已加载词库中找到精确匹配词条，可切换更多词库或点击发音直接朗读。</div>`;
+    detail.innerHTML = `<div class="empty-state">未在已加载词库中找到精确匹配词条，切换更多词库后可自动扩充检索池。</div>`;
     return;
   }
   const { item, bookName, bookId } = hit;
@@ -2703,14 +2886,14 @@ function renderLookupDetail(hit) {
   detail.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:0.75rem; flex-wrap:wrap;">
       <div>
-        <h2 style="margin:0; font-family:var(--font-serif); font-size:1.75rem;">${escapeHtml(item.w)}</h2>
-        <div class="phonetic-row" style="margin-top:0.35rem;">
+        <h2 style="margin:0; font-family:var(--font-serif); font-size:1.65rem;">${escapeHtml(item.w)}</h2>
+        <div class="phonetic-row" style="margin-top:0.3rem;">
           <button type="button" class="phonetic-btn" data-lk-speak="us"><span class="phonetic-tag">US</span><span class="phonetic-ipa">${item.us ? `/${escapeHtml(item.us)}/` : '发音'}</span></button>
           <button type="button" class="phonetic-btn" data-lk-speak="uk"><span class="phonetic-tag">UK</span><span class="phonetic-ipa">${item.uk ? `/${escapeHtml(item.uk)}/` : '发音'}</span></button>
-          <span class="book-level-tag">${escapeHtml(bookName)}</span>
+          <span class="status-stamp">${escapeHtml(bookName)}</span>
         </div>
       </div>
-      <button type="button" class="star-btn${starred ? ' is-starred' : ''}" id="btn-lk-star">${starred ? '★ 已在生词本' : '☆ 加入生词本'}</button>
+      <button type="button" class="star-btn${starred ? ' is-starred' : ''}" id="btn-lk-star">${starred ? '★ 已收藏' : '☆ 收藏'}</button>
     </div>
 
     <ul class="meaning-list">
@@ -2726,7 +2909,7 @@ function renderLookupDetail(hit) {
 
     ${
       item.ph?.length
-        ? `<div><h3 class="section-kicker">高频搭配</h3><div class="phrase-grid">${item.ph
+        ? `<div><div class="section-label">搭配</div><div class="phrase-grid">${item.ph
             .map(([a, b]) => `<button type="button" class="phrase-chip" data-lk-phrase="${escapeHtml(a)}"><span class="phrase-en">${escapeHtml(a)}</span><span class="phrase-cn">${escapeHtml(b)}</span></button>`)
             .join('')}</div></div>`
         : ''
@@ -2734,7 +2917,7 @@ function renderLookupDetail(hit) {
 
     ${
       item.ex?.length
-        ? `<div><h3 class="section-kicker">真实例句</h3><div class="example-list">${item.ex
+        ? `<div><div class="section-label">例句</div><div class="example-list">${item.ex
             .slice(0, 2)
             .map(
               ([en, cn]) =>
@@ -2753,7 +2936,7 @@ function renderLookupDetail(hit) {
   );
   $('#btn-lk-star')?.addEventListener('click', () => {
     const next = toggleWordStar(app.state, item, bookId);
-    renderHeaderAndBanner();
+    renderHeaderAndStats();
     renderLookupDetail(hit);
     showToast(next ? `已将「${item.w}」加入生词本` : `已将「${item.w}」移出生词本`);
   });
@@ -2789,7 +2972,7 @@ function updateLookupResults(query) {
 
 function openLookupDialog(initialQuery = '') {
   const loadedCount = [...app.bookWordsCache.values()].reduce((s, arr) => s + arr.length, 0);
-  $('#lookup-scope-desc').textContent = `当前离线检索池已载入 ${loadedCount.toLocaleString()} 个词条（切换过更多词库后检索池会自动扩大）。`;
+  $('#lookup-scope-desc').textContent = `当前离线检索池已载入 ${loadedCount.toLocaleString()} 个词条（切换更多词库后检索池自动扩大）。`;
   const input = $('#lookup-input');
   input.value = initialQuery;
   updateLookupResults(initialQuery);
@@ -2798,8 +2981,21 @@ function openLookupDialog(initialQuery = '') {
 }
 
 /* ==========================================================================
-   学习数据仪表盘 & 打卡纪念海报弹窗
+   欢迎 / 学习完成页弹窗 + 学习数据仪表盘与打卡海报
    ========================================================================== */
+function openWelcomeDialog(completionMessage = '') {
+  const noteEl = $('#welcome-completion-note');
+  if (completionMessage) {
+    noteEl.textContent = completionMessage;
+    noteEl.hidden = false;
+    $('#dialog-welcome-title').textContent = '今日词单已完成 ✦';
+  } else {
+    noteEl.hidden = true;
+    $('#dialog-welcome-title').textContent = '今日词笺 · 每日一句';
+  }
+  $('#dialog-welcome').showModal();
+}
+
 function openPosterDialog() {
   const meta = getBookMetaById(app.state.activeBookId);
   const stats = getGlobalStats(app.state, app.currentBookWords);
@@ -2839,7 +3035,7 @@ function openPosterDialog() {
 }
 
 /* ==========================================================================
-   视图切换（同步桌面端与移动端底部导航）
+   视图切换
    ========================================================================== */
 function switchView(view, { resetQuiz = false } = {}) {
   if (view !== 'study') stopWalkman();
@@ -2859,7 +3055,7 @@ function switchView(view, { resetQuiz = false } = {}) {
   $('#view-list').hidden = view !== 'list';
   $('#view-quiz').hidden = view !== 'quiz';
 
-  if (view === 'study') renderStudyView();
+  if (view === 'study') renderStudyView({ resetScroll: true });
   if (view === 'list') renderListView();
   if (view === 'quiz') {
     if (resetQuiz || !app.quizQuestions.length) startQuiz();
@@ -2868,7 +3064,7 @@ function switchView(view, { resetQuiz = false } = {}) {
 }
 
 /* ==========================================================================
-   词库选择 & 导入中心弹窗
+   词库选择与导入中心弹窗
    ========================================================================== */
 function openBooksDialog(defaultTab = 'catalog') {
   renderBooksCatalog();
@@ -3024,7 +3220,7 @@ function exportBackupJson() {
 }
 
 /* ==========================================================================
-   事件绑定与移动端手势
+   事件绑定
    ========================================================================== */
 function bindEvents() {
   for (const tab of $$('.view-tab')) {
@@ -3034,18 +3230,89 @@ function bindEvents() {
     mbtn.addEventListener('click', () => switchView(mbtn.dataset.mobView));
   }
 
+  bindPopoverPositioning('btn-goal-menu', 'popover-goal', false);
+  bindPopoverPositioning('btn-more-menu', 'popover-more', true);
+
   $('#btn-open-books').addEventListener('click', () => openBooksDialog('catalog'));
   $('#btn-mob-books').addEventListener('click', () => openBooksDialog('catalog'));
-  $('#btn-import-shortcut').addEventListener('click', () => openBooksDialog('import'));
   $('#btn-open-lookup').addEventListener('click', () => openLookupDialog(''));
   $('#btn-mob-lookup').addEventListener('click', () => openLookupDialog(''));
-  $('#btn-open-shortcuts').addEventListener('click', () => $('#dialog-shortcuts').showModal());
   $('#btn-open-poster').addEventListener('click', openPosterDialog);
   $('#btn-side-poster').addEventListener('click', openPosterDialog);
+  $('#btn-open-review-pool').addEventListener('click', () => selectBook(REVIEW_BOOK_ID));
 
+  // 专注模式切换（完全保留当前词与笔记）
+  $('#btn-focus-mode').addEventListener('click', () => setFocusMode(!app.focusMode));
+
+  // 更多操作菜单
+  $('#btn-open-welcome').addEventListener('click', () => {
+    hidePopoverSafe('popover-more');
+    openWelcomeDialog('');
+  });
+  $('#btn-next-batch').addEventListener('click', async () => {
+    hidePopoverSafe('popover-more');
+    if (app.state.activeBookId === REVIEW_BOOK_ID) {
+      showToast('生词本已展示全部待强化词汇');
+      return;
+    }
+    await selectBook(app.state.activeBookId, { forceNewBatch: true });
+    showToast('已为你抽取新一批今日词汇');
+  });
+  $('#btn-export-md').addEventListener('click', () => {
+    hidePopoverSafe('popover-more');
+    exportTodayMarkdown();
+  });
+  $('#btn-more-poster').addEventListener('click', () => {
+    hidePopoverSafe('popover-more');
+    openPosterDialog();
+  });
+  $('#btn-open-shortcuts').addEventListener('click', () => {
+    hidePopoverSafe('popover-more');
+    $('#dialog-shortcuts').showModal();
+  });
+
+  // 欢迎页内按钮
   $('#btn-speak-quote').addEventListener('click', () => speakWithUserPrefs(app.todayQuote.en));
+  $('#btn-welcome-quiz').addEventListener('click', () => {
+    $('#dialog-welcome').close();
+    switchView('quiz', { resetQuiz: true });
+  });
+  $('#btn-welcome-poster').addEventListener('click', () => {
+    $('#dialog-welcome').close();
+    openPosterDialog();
+  });
 
-  // 磨耳朵随身听控制
+  // 每日目标快捷 Popover
+  for (const btn of $$('#goal-pills .pill-btn[data-goal]')) {
+    btn.addEventListener('click', async () => {
+      hidePopoverSafe('popover-goal');
+      const nextGoal = Number(btn.dataset.goal);
+      if (nextGoal === app.state.dailyGoal) return;
+      app.state.dailyGoal = nextGoal;
+      saveState(app.state);
+      await selectBook(app.state.activeBookId);
+      showToast(`每日词汇目标已调整为 ${nextGoal} 词`);
+    });
+  }
+
+  const openSettings = () => {
+    $('#setting-goal-range').value = app.state.dailyGoal;
+    $('#setting-goal-display').textContent = `${app.state.dailyGoal} 词 / 天`;
+    for (const r of $$('input[name="orderMode"]')) r.checked = r.value === app.state.orderMode;
+    for (const r of $$('input[name="fontScale"]')) r.checked = r.value === (app.state.fontScale || 'md');
+    $('#setting-offline-speech').checked = Boolean(app.state.offlineSpeechOnly);
+    $('#setting-auto-speak').checked = Boolean(app.state.autoSpeak);
+    $('#setting-hide-ex-cn').checked = Boolean(app.state.hideExampleCn);
+    syncSchemeSettingsUI();
+    $('#dialog-settings').showModal();
+  };
+  $('#btn-open-settings').addEventListener('click', openSettings);
+  $('#btn-goal-custom').addEventListener('click', () => {
+    hidePopoverSafe('popover-goal');
+    openSettings();
+  });
+
+  // 磨耳朵随身听
   $('#btn-walkman-toggle').addEventListener('click', () => {
     if (app.walkmanActive) stopWalkman();
     else startWalkman();
@@ -3074,51 +3341,22 @@ function bindEvents() {
   });
   $('#btn-poster-export-backup').addEventListener('click', exportBackupJson);
 
-  // 设置弹窗
-  const openSettings = () => {
-    $('#setting-goal-range').value = app.state.dailyGoal;
-    $('#setting-goal-display').textContent = `${app.state.dailyGoal} 词 / 天`;
-    for (const r of $$('input[name="orderMode"]')) r.checked = r.value === app.state.orderMode;
-    $('#setting-offline-speech').checked = Boolean(app.state.offlineSpeechOnly);
-    $('#setting-auto-speak').checked = Boolean(app.state.autoSpeak);
-    $('#setting-hide-ex-cn').checked = Boolean(app.state.hideExampleCn);
-    syncSchemeSettingsUI();
-    $('#dialog-settings').showModal();
-  };
-  $('#btn-open-settings').addEventListener('click', openSettings);
-
   // 主题切换与跨标签同步
   $('#btn-theme-toggle').addEventListener('click', toggleTwoStateTheme);
   for (const radio of $$('input[name="colorScheme"]')) {
     radio.addEventListener('change', (e) => setThreeStateTheme(e.target.value));
   }
+  for (const radio of $$('input[name="fontScale"]')) {
+    radio.addEventListener('change', (e) => {
+      app.state.fontScale = e.target.value;
+      saveState(app.state);
+      applyFontScale(e.target.value);
+    });
+  }
   schemeMedia.addEventListener('change', syncSchemeSettingsUI);
   window.addEventListener('storage', (e) => {
     if (e.key === 'color-scheme') applySchemeToDom(getStoredScheme());
   });
-
-  // 每日词汇数量
-  for (const btn of $$('#goal-pills .pill-btn')) {
-    btn.addEventListener('click', async () => {
-      const nextGoal = Number(btn.dataset.goal);
-      if (nextGoal === app.state.dailyGoal) return;
-      app.state.dailyGoal = nextGoal;
-      saveState(app.state);
-      await selectBook(app.state.activeBookId);
-      showToast(`每日词汇目标已调整为 ${nextGoal} 词`);
-    });
-  }
-
-  $('#btn-next-batch').addEventListener('click', async () => {
-    if (app.state.activeBookId === REVIEW_BOOK_ID) {
-      showToast('生词本已展示全部待强化词汇');
-      return;
-    }
-    await selectBook(app.state.activeBookId, { forceNewBatch: true });
-    showToast('已从当前词库为你抽取新一批今日词汇');
-  });
-
-  $('#btn-export-md').addEventListener('click', exportTodayMarkdown);
 
   $('#btn-add-more-words').addEventListener('click', () => {
     if (app.state.activeBookId === REVIEW_BOOK_ID) return;
@@ -3128,8 +3366,8 @@ function bindEvents() {
     app.state.dailyPlans[planKey] = plan;
     saveState(app.state);
     app.dailyWords = buildDailyWordList(app.state, app.state.activeBookId, app.currentBookWords, false);
-    renderHeaderAndBanner();
-    renderStudyView();
+    renderHeaderAndStats();
+    renderStudyView({ resetScroll: false });
     showToast('今日词单已追加 5 个新词');
   });
 
@@ -3140,7 +3378,7 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       app.state.accent = btn.dataset.accent;
       saveState(app.state);
-      renderStudyView();
+      renderStudyView({ resetScroll: false });
       const cur = app.dailyWords[app.currentIndex];
       if (cur) speakWithUserPrefs(cur.w);
     });
@@ -3149,28 +3387,19 @@ function bindEvents() {
     btn.addEventListener('click', () => {
       app.state.rate = Number(btn.dataset.rate);
       saveState(app.state);
-      renderStudyView();
+      renderStudyView({ resetScroll: false });
     });
   }
   $('#chk-mask-meaning').addEventListener('change', (e) => {
     app.state.maskMeaning = e.target.checked;
     app.cardRevealed = false;
     saveState(app.state);
-    renderStudyView();
+    renderStudyView({ resetScroll: false });
   });
   $('#chk-typing-practice').addEventListener('change', (e) => {
     app.state.showTypingPractice = e.target.checked;
     saveState(app.state);
-    renderStudyView();
-  });
-
-  $('#btn-star-word').addEventListener('click', () => {
-    const cur = app.dailyWords[app.currentIndex];
-    if (!cur) return;
-    const starred = toggleWordStar(app.state, cur, app.state.activeBookId);
-    renderHeaderAndBanner();
-    renderStudyView();
-    showToast(starred ? `已将「${cur.w}」加入生词本` : `已将「${cur.w}」移出生词本`);
+    renderStudyView({ resetScroll: false });
   });
 
   $('#btn-enrich-word').addEventListener('click', async () => {
@@ -3182,17 +3411,17 @@ function bindEvents() {
     }
     const btn = $('#btn-enrich-word');
     btn.disabled = true;
-    btn.textContent = '补全中...';
+    btn.textContent = '补全中';
     try {
       const updated = await enrichWordOnline(cur);
       app.dailyWords[app.currentIndex] = updated;
-      renderStudyView();
+      renderStudyView({ resetScroll: false });
       showToast(`已从在线词典补全「${cur.w}」的配套信息`);
     } catch (err) {
       showToast(err.message || '联网补全失败，请检查网络');
     } finally {
       btn.disabled = false;
-      btn.textContent = '联网补全';
+      btn.textContent = '补全';
     }
   });
 
@@ -3350,7 +3579,7 @@ function bindEvents() {
   $('#setting-hide-ex-cn').addEventListener('change', (e) => {
     app.state.hideExampleCn = e.target.checked;
     saveState(app.state);
-    if (app.currentView === 'study') renderStudyView();
+    if (app.currentView === 'study') renderStudyView({ resetScroll: false });
   });
 
   $('#btn-cache-all-offline').addEventListener('click', cacheAllBooksOffline);
@@ -3381,6 +3610,13 @@ function bindEvents() {
     }
   });
 
+  // 监听顶部高度变化以精确维持单屏高度
+  const headerEl = document.querySelector('.chrome-header');
+  if (headerEl && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(syncChromeHeightVar).observe(headerEl);
+  }
+  window.addEventListener('resize', syncChromeHeightVar);
+
   // 全局快捷键
   document.addEventListener('keydown', (e) => {
     if (document.querySelector('dialog[open]')) return;
@@ -3395,6 +3631,15 @@ function bindEvents() {
     if (e.key === '?' || (e.shiftKey && e.key === '/')) {
       e.preventDefault();
       $('#dialog-shortcuts').showModal();
+      return;
+    }
+    if (e.key === 'f' || e.key === 'F') {
+      e.preventDefault();
+      setFocusMode(!app.focusMode);
+      return;
+    }
+    if (e.key === 'Escape' && app.focusMode) {
+      setFocusMode(false);
       return;
     }
     if (app.currentView !== 'study' || !app.dailyWords.length) return;
@@ -3413,7 +3658,7 @@ function bindEvents() {
       if (app.state.maskMeaning) {
         e.preventDefault();
         app.cardRevealed = !app.cardRevealed;
-        renderStudyView();
+        renderStudyView({ resetScroll: false });
       }
     } else if (e.key === '1') {
       e.preventDefault();
@@ -3426,7 +3671,7 @@ function bindEvents() {
       markCurrentWord('mastered');
     } else if (e.key === 's' || e.key === 'S') {
       e.preventDefault();
-      $('#btn-star-word').click();
+      $('#btn-star-word')?.click();
     }
   });
 }
@@ -3436,22 +3681,25 @@ function stepWord(delta) {
   stopSpeaking();
   app.currentIndex = (app.currentIndex + delta + app.dailyWords.length) % app.dailyWords.length;
   app.cardRevealed = false;
-  renderStudyView();
+  app.meaningExpanded = false;
+  renderStudyView({ resetScroll: true });
 }
 
 function markCurrentWord(status) {
   const cur = app.dailyWords[app.currentIndex];
   if (!cur) return;
   setWordStatus(app.state, cur, status, app.state.activeBookId);
-  renderHeaderAndBanner();
+  renderHeaderAndStats();
 
   if (app.currentIndex + 1 < app.dailyWords.length) {
     app.currentIndex++;
     app.cardRevealed = false;
-    renderStudyView();
+    app.meaningExpanded = false;
+    renderStudyView({ resetScroll: true });
   } else {
-    renderStudyView();
-    showToast('已学完本轮全部词汇！可进入「巩固测验」或生成打卡海报');
+    renderStudyView({ resetScroll: false });
+    const meta = getBookMetaById(app.state.activeBookId);
+    openWelcomeDialog(`太棒了！你已刷完「${meta?.name || '今日'}」全部 ${app.dailyWords.length} 个词，建议进入巩固测验完成打卡！`);
   }
 }
 
@@ -3461,8 +3709,10 @@ function markCurrentWord(status) {
 async function init() {
   installDialogLightDismissFallback();
   syncSchemeSettingsUI();
+  applyFontScale(app.state.fontScale || 'md');
   registerPWA();
   bindEvents();
+  syncChromeHeightVar();
   try {
     await loadCatalog();
     await selectBook(app.state.activeBookId);
