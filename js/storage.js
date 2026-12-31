@@ -271,10 +271,15 @@ export function buildTodayStudySession(state, bookId, allWords, forceNewBatch = 
 
   const newQueue = newPicked
     .filter((item) => !dueKeySet.has(item.w.toLowerCase()))
-    .map((entry) => ({
-      entry,
-      kind: 'new',
-    }));
+    .map((entry) => {
+      const p = state.progress[entry.w.toLowerCase()];
+      const doneToday = Boolean(p && p.lastRememberDate === today && (p.status === 'review' || p.status === 'mastered'));
+      return {
+        entry,
+        kind: 'new',
+        done: doneToday,
+      };
+    });
 
   return {
     dueQueue,
@@ -316,13 +321,25 @@ export function recordWordFeedback(state, entry, action, bookId) {
     reps: 0,
     lapses: 0,
     starred: false,
+    lastRememberDate: '',
+    lastTouchDate: '',
   };
+
+  // 幂等防重：同一词同一天内已经标记「记住了」且仍处于 review/mastered，不再重复升阶或重复累加记录
+  if (
+    (action === 'remember' || action === 'mastered') &&
+    prev.lastRememberDate === today &&
+    (prev.status === 'review' || prev.status === 'mastered')
+  ) {
+    return { ...prev, duplicateIgnored: true };
+  }
 
   let stage = prev.stage || 0;
   let status = prev.status || 'new';
   let reps = prev.reps || 0;
   let lapses = prev.lapses || 0;
   let nextReview = today;
+  let lastRememberDate = prev.lastRememberDate || '';
 
   if (action === 'killed') {
     status = 'killed';
@@ -333,16 +350,21 @@ export function recordWordFeedback(state, entry, action, bookId) {
     reps += 1;
     status = stage >= 4 ? 'mastered' : 'review';
     nextReview = addDaysKey(SRS_INTERVALS[stage] || 1);
+    lastRememberDate = today;
   } else if (action === 'fuzzy') {
     stage = Math.max(1, stage - 1);
     status = 'fuzzy';
     nextReview = addDaysKey(1);
+    lastRememberDate = '';
   } else if (action === 'hard') {
     stage = 0;
     lapses += 1;
     status = 'hard';
     nextReview = today;
+    lastRememberDate = '';
   }
+
+  const isFirstTouchToday = prev.lastTouchDate !== today;
 
   state.progress[key] = {
     ...prev,
@@ -351,6 +373,8 @@ export function recordWordFeedback(state, entry, action, bookId) {
     reps,
     lapses,
     nextReview,
+    lastRememberDate,
+    lastTouchDate: today,
     bookId: bookId || prev.bookId || state.activeBookId,
     updatedAt: Date.now(),
     snapshot: entry,
@@ -358,13 +382,16 @@ export function recordWordFeedback(state, entry, action, bookId) {
 
   const c = state.checkins[today] || { reviewed: 0, mastered: 0, quizDone: false, quizScore: 0, bookId };
   c.bookId = bookId || state.activeBookId;
-  c.reviewed = (c.reviewed || 0) + 1;
+  // 同一词同一天最多计入 1 次今日学习词数，彻底防止多次点击刷高计数
+  if (isFirstTouchToday) {
+    c.reviewed = (c.reviewed || 0) + 1;
+  }
   if ((action === 'remember' || action === 'mastered') && prev.status !== 'mastered' && prev.status !== 'review') {
     c.mastered = (c.mastered || 0) + 1;
   }
   state.checkins[today] = c;
   saveState(state);
-  return state.progress[key];
+  return { ...state.progress[key], duplicateIgnored: false };
 }
 
 export function restoreKilledWord(state, wordKey) {

@@ -67,6 +67,7 @@ const app = {
   // 复习交互态临时问题缓存
   activeReviewQ: null,
   activeReviewAnswered: false,
+  completionCelebratedCount: -1,
   // 词单页状态
   listFilter: 'all',
   listSearch: '',
@@ -419,7 +420,9 @@ async function selectBook(bookId, { forceNewBatch = false } = {}) {
       const built = buildTodayStudySession(app.state, meta.id, allWords, forceNewBatch);
       app.sessionItems = built.allSessionItems;
     }
-    app.currentIndex = 0;
+    const firstUndone = app.sessionItems.findIndex((it) => !it.done);
+    app.currentIndex = firstUndone >= 0 ? firstUndone : 0;
+    app.completionCelebratedCount = -1;
     app.cardRevealed = false;
     app.meaningExpanded = false;
     app.activeReviewQ = null;
@@ -692,7 +695,15 @@ function renderStudyView({ resetScroll = false } = {}) {
   // ===== 形态 A：精学词卡 =====
   app.activeReviewQ = null;
   decisionBar.hidden = false;
-  $('#remember-interval-hint').textContent = `${nextInterval}天后复习`;
+  const rememberBtn = $('#mastery-actions .mastery-btn[data-action="remember"]');
+  const rememberTitle = rememberBtn?.querySelector('span');
+  if (item.done) {
+    if (rememberTitle) rememberTitle.textContent = '✓ 已记住';
+    $('#remember-interval-hint').textContent = `本轮已完成 · ${prog.nextReview || '下次'}复习`;
+  } else {
+    if (rememberTitle) rememberTitle.textContent = '记住了';
+    $('#remember-interval-hint').textContent = `${nextInterval}天后复习`;
+  }
 
   for (const btn of $$('#mastery-actions .mastery-btn')) {
     const act = btn.dataset.action;
@@ -2036,17 +2047,49 @@ function stepWord(delta) {
   renderStudyView({ resetScroll: true });
 }
 
+function findNextUndoneIndex(fromIdx) {
+  const n = app.sessionItems.length;
+  if (!n) return -1;
+  // 1) 优先向后寻找尚未完成的词
+  for (let i = fromIdx + 1; i < n; i++) {
+    if (!app.sessionItems[i].done) return i;
+  }
+  // 2) 若后面都已完成，折回到开头检查是否有跳过/未学的词
+  for (let i = 0; i < fromIdx; i++) {
+    if (!app.sessionItems[i].done) return i;
+  }
+  // 3) 若只有当前词自己未完成
+  if (!app.sessionItems[fromIdx]?.done) return fromIdx;
+  return -1;
+}
+
 function advanceAfterFeedback() {
-  if (app.currentIndex + 1 < app.sessionItems.length) {
-    app.currentIndex++;
+  const nextIdx = findNextUndoneIndex(app.currentIndex);
+  if (nextIdx >= 0 && nextIdx !== app.currentIndex) {
+    const wrapped = nextIdx < app.currentIndex;
+    const remain = app.sessionItems.filter((it) => !it.done).length;
+    app.currentIndex = nextIdx;
     app.cardRevealed = false;
     app.meaningExpanded = false;
     renderStudyView({ resetScroll: true });
-  } else {
-    renderStudyView({ resetScroll: false });
-    maybeAutoCloudSync();
-    const meta = getBookMetaById(app.state.activeBookId);
-    openWelcomeDialog(`太棒了！你已完成「${meta?.name || '今日'}」全部 ${app.sessionItems.length} 项学习与回炉任务！`);
+    if (wrapped) {
+      showToast(`前面还有 ${remain} 个词未完成，已自动跳回继续学习`);
+    }
+    return;
+  }
+
+  const allDone = app.sessionItems.length > 0 && app.sessionItems.every((it) => it.done);
+  renderStudyView({ resetScroll: false });
+
+  if (allDone) {
+    if (app.completionCelebratedCount !== app.sessionItems.length) {
+      app.completionCelebratedCount = app.sessionItems.length;
+      maybeAutoCloudSync();
+      const meta = getBookMetaById(app.state.activeBookId);
+      openWelcomeDialog(`太棒了！你已完成「${meta?.name || '今日'}」全部 ${app.sessionItems.length} 项学习与回炉任务！`);
+    } else {
+      showToast('今日任务已全部完成！可点击「+5词」追加新词，或前往「词单与专项」抽测');
+    }
   }
 }
 
@@ -2066,18 +2109,39 @@ function handleCardAction(action) {
     return;
   }
 
+  // 防重复点击：当前项本轮已完成且再次点「记住了」，不重复写入记录，直接跳至下一个未完成词
+  if (action === 'remember' && item.done) {
+    const nextIdx = findNextUndoneIndex(app.currentIndex);
+    if (nextIdx >= 0 && nextIdx !== app.currentIndex) {
+      app.currentIndex = nextIdx;
+      app.cardRevealed = false;
+      app.meaningExpanded = false;
+      renderStudyView({ resetScroll: true });
+      showToast('该词本轮已记录过，已跳至下一个未学词');
+    } else {
+      showToast('今日全部词汇均已完成，无需重复记录');
+    }
+    return;
+  }
+
   const updated = recordWordFeedback(app.state, entry, action, app.state.activeBookId);
 
   if (action === 'hard') {
+    item.done = false;
     insertRequeueItem(entry, 'hard', 'meaning');
-    showToast(`已标记不认识 · 3 词后当堂回炉检验`);
+    showToast('已标记不认识 · 3 词后当堂回炉检验');
   } else if (action === 'fuzzy') {
+    item.done = false;
     insertRequeueItem(entry, 'fuzzy', 'listening');
-    showToast(`已标记模糊 · 本轮末尾听音再测`);
+    showToast('已标记模糊 · 本轮末尾听音再测');
   } else {
     item.done = true;
     const days = SRS_INTERVALS[updated.stage] || 1;
-    showToast(`已记住 · Stage ${updated.stage}（${days} 天后自动复习）`);
+    showToast(
+      updated.duplicateIgnored
+        ? `「${entry.w}」今日已记录过（Stage ${updated.stage}）`
+        : `已记住 · Stage ${updated.stage}（${days} 天后自动复习）`
+    );
   }
 
   renderTopBarAndRibbon();
